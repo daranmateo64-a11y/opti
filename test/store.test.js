@@ -46,3 +46,11 @@ test('la etiqueta "retazo" de versiones anteriores pasa a sobrante', () => {
   assert.equal(s.stock.glass[0].isRemnant, true);
   assert.equal(s.stock.glass[1].kind, 'full');
 });
+
+test('el despunte de 10 mm que venía por defecto en hojas pasa a 0', () => {
+  const s = normalize({ settings: { glass: { trim: 10 }, melamine: { trim: 5 }, aluminum: { trim: 10 } } });
+  assert.equal(s.settings.glass.trim, 0);
+  assert.equal(s.settings.melamine.trim, 5);
+  assert.equal(s.settings.aluminum.trim, 10);
+  assert.equal(normalize({ settingsRev: 2, settings: { glass: { trim: 10 } } }).settings.glass.trim, 10);
+});

@@ -13,6 +13,7 @@ export function uid() {
 export function defaultState() {
   return {
     version: 2,
+    settingsRev: 2,
     onboarded: false,
     enabled: perMaterial(() => false),
     material: 'glass',
@@ -44,6 +45,11 @@ export function normalize(saved) {
     }
   }
   s.settings = perMaterial((m) => ({ ...d.settings[m], ...saved.settings?.[m] }));
+  // Antes las hojas venían con 10 mm de despunte por defecto; ahora con 0 para que la pieza arranque en la esquina.
+  if ((saved.settingsRev ?? 1) < 2) {
+    for (const m of ['glass', 'melamine']) if (Number(s.settings[m].trim) === 10) s.settings[m].trim = 0;
+  }
+  s.settingsRev = 2;
   return s;
 }
 

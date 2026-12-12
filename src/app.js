@@ -790,12 +790,18 @@ function svgEl(tag, attrs, text) {
 }
 
 /** Texto centrado en un rectángulo, achicado para que entre; si queda ilegible no se dibuja. */
-function fitLabel(svg, x, y, w, h, lines, maxFont, color) {
+function fitLabel(svg, x, y, w, h, lines, maxFont, color, chip) {
   const longest = Math.max(...lines.map((l) => l.length));
-  const size = Math.min(maxFont, (w * 0.9) / (longest * 0.6), (h * 0.85) / (lines.length * 1.2));
-  if (size < maxFont * 0.32) return;
+  const size = Math.min(maxFont, (w * 0.86) / (longest * 0.62), (h * 0.8) / (lines.length * 1.25));
+  if (size < maxFont * 0.3) return;
+  if (chip) {
+    // Fondo detrás del texto para que se lea sobre el rayado.
+    const cw = longest * size * 0.64 + size * 0.7;
+    const ch = lines.length * size * 1.2 + size * 0.35;
+    svg.append(svgEl('rect', { x: x + w / 2 - cw / 2, y: y + h / 2 - ch / 2, width: cw, height: ch, rx: size * 0.3, fill: chip, 'fill-opacity': 0.92 }));
+  }
   lines.forEach((line, i) => {
-    const dy = (i - (lines.length - 1) / 2) * size * 1.15;
+    const dy = (i - (lines.length - 1) / 2) * size * 1.2;
     svg.append(svgEl('text', { x: x + w / 2, y: y + h / 2 + dy, 'font-size': size, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color }, line));
   });
 }
@@ -849,13 +855,13 @@ function drawPlan(s, m, pieceInfo) {
   const pid = `waste-${++patternSeq}`;
   const step = oneD ? H * 0.35 : big / 45;
   const pattern = svgEl('pattern', { id: pid, width: step, height: step, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
-  pattern.append(svgEl('rect', { width: step, height: step, fill: PLAN_COLORS.waste, 'fill-opacity': 0.35 }), svgEl('line', { x1: 0, y1: 0, x2: 0, y2: step, stroke: PLAN_COLORS.waste, 'stroke-width': step * 0.45 }));
+  pattern.append(svgEl('rect', { width: step, height: step, fill: '#f6d3ce' }), svgEl('line', { x1: 0, y1: 0, x2: 0, y2: step, stroke: PLAN_COLORS.waste, 'stroke-width': step * 0.35 }));
   const defs = svgEl('defs', {});
   defs.append(pattern);
   svg.append(defs);
 
-  // La hoja o barra de donde sale el corte.
-  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: PLAN_COLORS.sheet[m], stroke: '#ffffff', 'stroke-width': stroke * 1.5 }));
+  // La hoja o barra de donde sale el corte: todo lo que no es pieza ni sobrante se tira.
+  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: `url(#${pid})` }));
   dimension(svg, 0, -margin * 0.45, W, -margin * 0.45, `${Math.round(W)}`, font * 0.9, false);
   if (!oneD) dimension(svg, -margin * 0.45, 0, -margin * 0.45, H, `${Math.round(H)}`, font * 0.9, true);
 
@@ -863,13 +869,13 @@ function drawPlan(s, m, pieceInfo) {
   const HH = (v) => (oneD ? H : v);
 
   for (const r of s.scraps) {
-    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: `url(#${pid})`, stroke: PLAN_COLORS.waste, 'stroke-width': stroke }));
-    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), [sizeText(m, r.w, r.h)], font * 0.6, '#7a1a12');
+    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: 'none', stroke: PLAN_COLORS.waste, 'stroke-width': stroke }));
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [sizeText(m, r.w, r.h)] : ['desperdicio', sizeText(m, r.w, r.h)], font * 0.8, '#8a1b10', '#ffffff');
   }
   for (const r of s.remnants) {
     svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: PLAN_COLORS.remnant, stroke: '#ffffff', 'stroke-width': stroke, 'stroke-dasharray': `${stroke * 5} ${stroke * 3}` }));
     const title = r.consumed ? 'se vuelve a usar' : 'Sobrante';
-    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`${title} ${sizeText(m, r.w, r.h)}`] : [title, sizeText(m, r.w, r.h)], font * 0.85, PLAN_COLORS.remnantText);
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`${title} ${sizeText(m, r.w, r.h)}`] : [title, sizeText(m, r.w, r.h)], font, PLAN_COLORS.remnantText);
   }
   for (const p of s.placements) {
     const info = pieceInfo(p);
@@ -885,6 +891,7 @@ function drawPlan(s, m, pieceInfo) {
     const lines = oneD ? [info.name ? `${info.name} ${size}` : size] : info.name ? [info.name, size] : [size];
     fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font, PLAN_COLORS.pieceText);
   }
+  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#ffffff', 'stroke-width': stroke * 1.5 }));
   return el('div', { class: `plan-box${oneD ? ' bar' : ''}` }, svg);
 }
 
@@ -960,7 +967,6 @@ function renderResults() {
     el(
       'div',
       { class: 'legend' },
-      el('span', { class: 'l-sheet', text: def.oneD ? 'Barra' : 'Hoja' }),
       el('span', { class: 'l-piece', text: 'Pieza' }),
       el('span', { class: 'l-remnant', text: 'Sobrante (vuelve al stock)' }),
       el('span', { class: 'l-waste', text: 'Desperdicio' }),
@@ -1056,7 +1062,7 @@ function buildPlan(opt) {
         return { x: p.x, y: p.y, w: p.w, h: p.h, label: `${info.name ? `${info.name} ` : ''}${info.size}${info.rotated ? ' (girada)' : ''}`, angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null };
       }),
       remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${r.consumed ? 'se vuelve a usar' : 'Sobrante'} ${sizeText(m, r.w, r.h)}` })),
-      scraps: s.scraps.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h })),
+      scraps: s.scraps.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: sizeText(m, r.w, r.h) })),
     })),
   };
 }

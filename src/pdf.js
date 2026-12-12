@@ -277,7 +277,8 @@ export function planPdf(plan) {
     const X = (v) => M + v * scale;
     const Y = (v) => top + (s.oneD ? 0 : v * scale);
     const H = (v) => (s.oneD ? drawH : v * scale);
-    doc.rect(M, top, s.width * scale, drawH, { fill: C.sheet, stroke: C.sheetStroke, lw: 0.9 });
+    // Todo lo que no es pieza ni sobrante es desperdicio.
+    doc.rect(M, top, s.width * scale, drawH, { fill: C.waste, stroke: C.sheetStroke, lw: 0.9 });
 
     const label = (x, yy, w, h, text) => {
       const size = Math.min(9, h / 2.4, (w * 0.92) / Math.max(1, textWidth(text, 1)));
@@ -286,7 +287,8 @@ export function planPdf(plan) {
     };
 
     for (const r of s.scraps ?? []) {
-      doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.waste, stroke: C.wasteStroke });
+      doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { stroke: C.wasteStroke });
+      label(X(r.x), Y(r.y), r.w * scale, H(r.h), `desp. ${r.label ?? ''}`.trim());
     }
     for (const r of s.remnants) {
       doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.remnant, stroke: C.remnantStroke, dash: true });

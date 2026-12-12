@@ -242,7 +242,7 @@ body[data-material="aluminum"] .legend .l-sheet::before { background: #d7dade; }
 body[data-material="melamine"] .legend .l-sheet::before { background: #ead2b0; }
 .legend .l-piece::before { background: #f07c1e; }
 .legend .l-remnant::before { background: #3fae5a; }
-.legend .l-waste::before { background: repeating-linear-gradient(45deg, #d9483b 0 3px, rgba(217, 72, 59, 0.35) 3px 6px); }
+.legend .l-waste::before { background: repeating-linear-gradient(45deg, #d9483b 0 2px, #f6d3ce 2px 5px); }
 .sheet { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
 .sheet h3 { margin: 0; font-size: 1rem; }
 .sheet .meta { color: var(--muted); font-size: 0.8rem; margin: 2px 0 8px; }

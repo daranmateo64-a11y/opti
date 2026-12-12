@@ -18,7 +18,7 @@ export const MATERIALS = {
     ],
     // Columna de las piezas que decide si se pueden girar.
     turn: { key: 'rotate', label: 'Rotar', rotateWhen: true, default: true },
-    defaults: { kerf: 0, trim: 10, minW: 300, minH: 300, reuse: true },
+    defaults: { kerf: 0, trim: 0, minW: 300, minH: 300, reuse: true },
   },
   aluminum: {
     id: 'aluminum',
@@ -53,7 +53,7 @@ export const MATERIALS = {
       { key: 'width', label: 'Ancho' },
     ],
     turn: { key: 'grain', label: 'Veta', rotateWhen: false, default: false },
-    defaults: { kerf: 4, trim: 10, minW: 300, minH: 300, reuse: true },
+    defaults: { kerf: 4, trim: 0, minW: 300, minH: 300, reuse: true },
   },
 };
 
