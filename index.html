@@ -2,85 +2,122 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Opti Vidrio</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Optimizá</title>
+  <meta name="description" content="Stock de vidrio, aluminio y melamina y optimizador de cortes que elige la opción con menos desperdicio real.">
   <link rel="stylesheet" href="styles.css">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <meta name="theme-color" content="#1f6f8b">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Opti Vidrio">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Optimizá">
 </head>
 <body>
-  <header>
-    <h1>Opti Vidrio</h1>
-    <p>Elige la plancha que deja <strong>menos desperdicio real</strong>: el sobrante grande vuelve al stock como retazo, el chico se cuenta como desperdicio.</p>
-    <p id="sync" class="sync"></p>
-    <nav class="tabs">
-      <button type="button" data-tab="stock">1. Stock</button>
-      <button type="button" data-tab="cut">2. Cortar</button>
-      <button type="button" data-tab="settings">Ajustes</button>
-    </nav>
+  <header class="top">
+    <div class="top-in">
+      <img class="mark" src="icons/logo-mark.png" alt="" width="76" height="57">
+      <div class="brand">
+        <div class="name">OPTIMIZÁ</div>
+        <div class="tag">Optimización de cortes</div>
+      </div>
+      <button type="button" id="menu-btn" class="icon-btn" aria-label="Menú">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      </button>
+    </div>
   </header>
+
+  <div class="bar">
+    <nav id="mat-nav" class="mat-nav" aria-label="Material"></nav>
+    <div class="subnav">
+      <nav class="tabs" aria-label="Sección">
+        <button type="button" data-tab="stock">1. Stock</button>
+        <button type="button" data-tab="cut">2. Cortar</button>
+      </nav>
+      <button type="button" id="gear" class="icon-btn" aria-label="Configuración del material">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke-width="3.4" stroke-dasharray="3.2 3.24" /><circle cx="12" cy="12" r="5.6" stroke-width="2.2" /><circle cx="12" cy="12" r="2" stroke-width="2" /></svg>
+      </button>
+    </div>
+  </div>
 
   <main>
     <div id="tab-stock" class="tab">
       <section class="card">
-        <h2>Stock actual de vidrios</h2>
-        <p class="hint">Cargá todas las planchas y retazos que tenés. Se guarda automáticamente.</p>
+        <h2 id="stock-title"></h2>
+        <p id="stock-hint" class="hint"></p>
         <div id="stock-summary" class="summary"></div>
-        <table>
-          <thead><tr><th>Tipo</th><th>Espesor (mm)</th><th>Ancho</th><th>Alto</th><th>Cantidad</th><th>Retazo</th><th></th></tr></thead>
-          <tbody id="stock-body"></tbody>
-        </table>
-        <div class="row">
-          <button type="button" id="add-stock">+ Agregar plancha</button>
-          <button type="button" id="add-remnant">+ Agregar retazo</button>
-        </div>
       </section>
-      <section class="card">
-        <h2>Copia de seguridad</h2>
-        <p class="hint">Descargá el stock a un archivo para no perderlo o para pasarlo a otra computadora.</p>
-        <div class="row">
-          <button type="button" id="export">Descargar stock</button>
-          <label class="file-btn">Cargar desde archivo <input type="file" id="import" accept="application/json,.json"></label>
-        </div>
-        <div id="import-msg"></div>
-      </section>
+      <div id="lots"></div>
+      <button type="button" id="add-lot" class="wide">+ Nuevo lote</button>
     </div>
 
     <div id="tab-cut" class="tab">
       <section class="card">
         <h2>¿Qué necesitás cortar?</h2>
-        <p class="hint">Elegí el vidrio del stock e ingresá las medidas. Podés agregar varias piezas.</p>
+        <label class="field lot-pick">Usar stock del lote <select id="cut-lot"></select></label>
+        <p id="cut-hint" class="hint"></p>
         <table>
-          <thead><tr><th>Vidrio</th><th>Ancho</th><th>Alto</th><th>Cantidad</th><th>Rotar</th><th>Nombre</th><th></th></tr></thead>
+          <thead id="pieces-head"></thead>
           <tbody id="pieces-body"></tbody>
         </table>
         <div class="row">
           <button type="button" id="add-piece">+ Agregar pieza</button>
-          <button type="button" id="run" class="primary">Buscar mejor corte</button>
+          <button type="button" id="run" class="primary">Ver opciones de corte</button>
         </div>
       </section>
       <section id="results"></section>
     </div>
-
-    <div id="tab-settings" class="tab">
-      <section class="card">
-        <h2>Ajustes</h2>
-        <div class="settings">
-          <label>Ancho de corte (mm) <input type="number" id="kerf" min="0" step="0.5"></label>
-          <label>Despunte de borde (mm) <input type="number" id="trim" min="0" step="1"></label>
-          <label>Retazo útil: lado mín. (mm) <input type="number" id="minW" min="0" step="10"></label>
-          <label>Retazo útil: otro lado mín. (mm) <input type="number" id="minH" min="0" step="10"></label>
-          <label class="check"><input type="checkbox" id="reuse"> Reutilizar retazos que salen en el mismo trabajo</label>
-        </div>
-      </section>
-    </div>
   </main>
 
-  <datalist id="types"></datalist>
+  <dialog id="settings-dlg" class="sheet-dlg">
+    <form method="dialog">
+      <h2 id="settings-title"></h2>
+      <div id="settings-fields" class="settings"></div>
+      <div class="row end">
+        <button type="button" id="settings-reset">Valores de fábrica</button>
+        <button class="primary" value="ok">Listo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="menu-dlg" class="sheet-dlg">
+    <form method="dialog">
+      <h2>Menú</h2>
+      <h3>Materiales que usás</h3>
+      <div id="menu-materials" class="mat-picks"></div>
+      <p id="menu-mat-msg" class="hint"></p>
+      <h3>Copia de seguridad</h3>
+      <p class="hint">El stock se guarda en este teléfono. Descargá una copia cada tanto para no perderlo o para pasarlo a otro equipo.</p>
+      <div class="row">
+        <button type="button" id="export">Descargar copia</button>
+        <label class="file-btn">Cargar copia <input type="file" id="import" accept="application/json,.json"></label>
+      </div>
+      <div id="import-msg"></div>
+      <h3>Ayuda</h3>
+      <div class="row">
+        <button type="button" id="replay-tour">Ver la guía de nuevo</button>
+      </div>
+      <p class="hint small">Optimizá · Sistema de optimización de cortes</p>
+      <div class="row end"><button class="primary" value="ok">Cerrar</button></div>
+    </form>
+  </dialog>
+
+  <div id="welcome" class="welcome" hidden>
+    <div class="welcome-in">
+      <img src="icons/logo-full.jpg" alt="Optimizá, sistema de optimización de cortes" class="welcome-logo">
+      <p class="lead">Calcula cómo cortar tu material para <strong>desperdiciar lo menos posible</strong> y guarda los sobrantes que todavía sirven.</p>
+      <h2>¿Con qué materiales trabajás?</h2>
+      <p class="hint">Tildá los que uses. Los demás no van a aparecer. Lo podés cambiar después desde el menú.</p>
+      <div id="welcome-materials" class="mat-picks big"></div>
+      <button type="button" id="welcome-start" class="primary wide">Empezar</button>
+    </div>
+  </div>
+
+  <datalist id="dl-type"></datalist>
+  <datalist id="dl-color"></datalist>
+  <datalist id="dl-thickness"></datalist>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>

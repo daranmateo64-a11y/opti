@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { optimize, packSheet, isUsefulRemnant } from '../src/optimizer.js';
+import { optimize, optimizeOptions, packSheet, packBar, isUsefulRemnant } from '../src/optimizer.js';
 
 const settings = { kerf: 0, trim: 0, minRemnantWidth: 300, minRemnantHeight: 300 };
 
@@ -12,45 +12,40 @@ test('las piezas no se superponen y quedan dentro de la plancha', () => {
   const items = [];
   for (let i = 0; i < 12; i++) items.push({ pieceId: 'p', label: 'p', w: 400 + i * 10, h: 300, rotate: true });
   const r = packSheet(2000, 1500, items, { ...settings, kerf: 3 }, { order: 'area', fit: 'bestArea', split: 'maxRect' });
-  for (const p of r.placements) {
-    assert.ok(p.x >= 0 && p.y >= 0 && p.x + p.w <= 2000 && p.y + p.h <= 1500);
-  }
+  for (const p of r.placements) assert.ok(p.x >= 0 && p.y >= 0 && p.x + p.w <= 2000 && p.y + p.h <= 1500);
   for (let i = 0; i < r.placements.length; i++) {
-    for (let j = i + 1; j < r.placements.length; j++) {
-      assert.ok(!overlaps(r.placements[i], r.placements[j]));
-    }
+    for (let j = i + 1; j < r.placements.length; j++) assert.ok(!overlaps(r.placements[i], r.placements[j]));
   }
 });
 
-test('separa por tipo y espesor', () => {
+test('sólo corta piezas del mismo material', () => {
   const res = optimize({
     stock: [
-      { id: 'f4', type: 'Float', thickness: 4, width: 2000, height: 1000, quantity: null },
-      { id: 'f6', type: 'Float', thickness: 6, width: 2000, height: 1000, quantity: null },
+      { id: 'f', key: 'float', width: 2000, height: 1000, quantity: null },
+      { id: 'l', key: 'laminado', width: 2000, height: 1000, quantity: null },
     ],
     pieces: [
-      { id: 'a', type: 'Float', thickness: 4, width: 500, height: 500, quantity: 2 },
-      { id: 'b', type: 'float ', thickness: 6, width: 500, height: 500, quantity: 1 },
-      { id: 'c', type: 'Laminado', thickness: 6, width: 500, height: 500, quantity: 1 },
+      { id: 'a', key: 'float', width: 500, height: 500, quantity: 2 },
+      { id: 'b', key: 'laminado', width: 500, height: 500, quantity: 1 },
+      { id: 'c', key: 'espejo', width: 500, height: 500, quantity: 1 },
     ],
     settings,
   });
-  assert.equal(res.sheets.length, 2);
-  assert.deepEqual(res.sheets.map((s) => s.stockId).sort(), ['f4', 'f6']);
+  assert.deepEqual(res.sheets.map((s) => s.stockId).sort(), ['f', 'l']);
   assert.equal(res.unplaced.length, 1);
   assert.equal(res.unplaced[0].pieceId, 'c');
+  assert.equal(res.unplaced[0].reason, 'no-stock');
 });
 
 test('prefiere la plancha que deja un retazo útil antes que la que deja menos sobrante inútil', () => {
-  // Pieza 1000x1000.
-  // Retazo A 1100x1100: sobrante 210.000 mm² pero en tiras de 100 mm → todo desperdicio.
-  // Plancha B 1000x1500: sobrante 500.000 mm² pero es un retazo útil de 1000x500.
+  // Retazo A 1100x1100: sobra poco pero en tiras de 100 mm, todo desperdicio.
+  // Plancha B 1000x1500: sobra más pero es un retazo útil de 1000x500.
   const res = optimize({
     stock: [
-      { id: 'A', type: 'Float', thickness: 4, width: 1100, height: 1100, quantity: 1, isRemnant: true },
-      { id: 'B', type: 'Float', thickness: 4, width: 1000, height: 1500, quantity: 1 },
+      { id: 'A', key: 'f', width: 1100, height: 1100, quantity: 1, isRemnant: true },
+      { id: 'B', key: 'f', width: 1000, height: 1500, quantity: 1 },
     ],
-    pieces: [{ id: 'p', type: 'Float', thickness: 4, width: 1000, height: 1000, quantity: 1 }],
+    pieces: [{ id: 'p', key: 'f', width: 1000, height: 1000, quantity: 1 }],
     settings,
   });
   assert.equal(res.sheets.length, 1);
@@ -62,10 +57,10 @@ test('prefiere la plancha que deja un retazo útil antes que la que deja menos s
 test('a igual desperdicio usa primero los retazos', () => {
   const res = optimize({
     stock: [
-      { id: 'entera', type: 'Float', thickness: 4, width: 3000, height: 2000, quantity: null },
-      { id: 'ret', type: 'Float', thickness: 4, width: 600, height: 600, quantity: 1, isRemnant: true },
+      { id: 'entera', key: 'f', width: 3000, height: 2000, quantity: null },
+      { id: 'ret', key: 'f', width: 600, height: 600, quantity: 1, isRemnant: true },
     ],
-    pieces: [{ id: 'p', type: 'Float', thickness: 4, width: 600, height: 600, quantity: 1 }],
+    pieces: [{ id: 'p', key: 'f', width: 600, height: 600, quantity: 1 }],
     settings,
   });
   assert.equal(res.sheets[0].stockId, 'ret');
@@ -73,10 +68,10 @@ test('a igual desperdicio usa primero los retazos', () => {
 
 test('reutiliza retazos generados en el mismo trabajo y no los cuenta como sobrante final', () => {
   const res = optimize({
-    stock: [{ id: 'S', type: 'Float', thickness: 4, width: 1000, height: 1000, quantity: 1 }],
+    stock: [{ id: 'S', key: 'f', width: 1000, height: 1000, quantity: 1 }],
     pieces: [
-      { id: 'a', type: 'Float', thickness: 4, width: 1000, height: 500, quantity: 1 },
-      { id: 'b', type: 'Float', thickness: 4, width: 500, height: 500, quantity: 2 },
+      { id: 'a', key: 'f', width: 1000, height: 500, quantity: 1 },
+      { id: 'b', key: 'f', width: 500, height: 500, quantity: 2 },
     ],
     settings,
   });
@@ -87,20 +82,21 @@ test('reutiliza retazos generados en el mismo trabajo y no los cuenta como sobra
   assert.equal(res.totals.remnantArea, 0);
 });
 
-test('respeta la cantidad de planchas en stock', () => {
+test('respeta la cantidad en stock', () => {
   const res = optimize({
-    stock: [{ id: 'S', type: 'Float', thickness: 4, width: 1000, height: 1000, quantity: 1 }],
-    pieces: [{ id: 'a', type: 'Float', thickness: 4, width: 900, height: 900, quantity: 2 }],
+    stock: [{ id: 'S', key: 'f', width: 1000, height: 1000, quantity: 1 }],
+    pieces: [{ id: 'a', key: 'f', width: 900, height: 900, quantity: 2 }],
     settings,
   });
   assert.equal(res.sheets.length, 1);
   assert.equal(res.unplaced.length, 1);
+  assert.equal(res.unplaced[0].reason, 'too-big');
 });
 
-test('no rota piezas marcadas sin rotación', () => {
+test('no gira piezas que no se pueden rotar (veta)', () => {
   const res = optimize({
-    stock: [{ id: 'S', type: 'Float', thickness: 4, width: 1000, height: 500, quantity: null }],
-    pieces: [{ id: 'a', type: 'Float', thickness: 4, width: 400, height: 800, quantity: 1, rotate: false }],
+    stock: [{ id: 'S', key: 'f', width: 1000, height: 500, quantity: null }],
+    pieces: [{ id: 'a', key: 'f', width: 400, height: 800, quantity: 1, rotate: false }],
     settings,
   });
   assert.equal(res.sheets.length, 0);
@@ -110,4 +106,100 @@ test('no rota piezas marcadas sin rotación', () => {
 test('el retazo útil se mide en cualquier orientación', () => {
   assert.ok(isUsefulRemnant(1000, 300, { minRemnantWidth: 300, minRemnantHeight: 500 }));
   assert.ok(!isUsefulRemnant(1000, 299, { minRemnantWidth: 300, minRemnantHeight: 500 }));
+});
+
+// ---------- Barras ----------
+
+const bar = { kerf: 4, trim: 10, minRemnantWidth: 500, minRemnantHeight: 0 };
+
+test('barra: elige la combinación que más llena', () => {
+  // 3000 + 2900 = 5900 (+ cortes) entra en 6000 - 10; de mayor a menor primero se pondría 3100.
+  const items = [3100, 3000, 2900].map((w, i) => ({ pieceId: `p${i}`, label: '', w, h: 1 }));
+  const r = packBar(6000, items, bar, 'fill');
+  assert.deepEqual(r.placements.map((p) => p.w), [3000, 2900]);
+  assert.equal(r.placements[0].x, 10);
+  assert.equal(r.placements[1].x, 10 + 3000 + 4);
+  assert.equal(r.unplaced.length, 1);
+});
+
+test('barra: la última pieza puede llegar justo al final sin corte', () => {
+  const items = [{ pieceId: 'a', label: '', w: 2995, h: 1 }, { pieceId: 'b', label: '', w: 2991, h: 1 }];
+  const r = packBar(6000, items, bar, 'fill');
+  assert.equal(r.placements.length, 2);
+  assert.equal(r.free.length, 0);
+});
+
+test('barra: prefiere dejar un sobrante útil antes que tiras inútiles', () => {
+  // Barra entera de 6000 o sobrante de 2100. Pieza de 1500:
+  // del sobrante quedan 586 mm (útil); de la entera quedan 4486 (útil). Ambos sin desperdicio,
+  // y a igual desperdicio se usa el sobrante.
+  const res = optimize({
+    oneD: true,
+    stock: [
+      { id: 'B', key: 'm', width: 6000, quantity: null },
+      { id: 'R', key: 'm', width: 2100, quantity: 1, isRemnant: true },
+    ],
+    pieces: [{ id: 'a', key: 'm', width: 1500, quantity: 1 }],
+    settings: bar,
+  });
+  assert.equal(res.sheets[0].stockId, 'R');
+  assert.equal(res.sheets[0].remnants.length, 1);
+  assert.equal(res.sheets[0].remnants[0].w, 2100 - 10 - 1504);
+});
+
+test('barra: no deja un sobrante corto inútil si puede evitarlo', () => {
+  // Sobrante de 1800: queda 286 mm (inútil). Barra de 6000: queda útil. Gana la barra.
+  const res = optimize({
+    oneD: true,
+    stock: [
+      { id: 'B', key: 'm', width: 6000, quantity: null },
+      { id: 'R', key: 'm', width: 1800, quantity: 1, isRemnant: true },
+    ],
+    pieces: [{ id: 'a', key: 'm', width: 1500, quantity: 1 }],
+    settings: bar,
+  });
+  assert.equal(res.sheets[0].stockId, 'B');
+  assert.equal(res.totals.wasteArea, 10 + 4);
+});
+
+test('barra: muchas piezas entran todas y sin superponerse', () => {
+  const res = optimize({
+    oneD: true,
+    stock: [{ id: 'B', key: 'm', width: 6000, quantity: null }],
+    pieces: [
+      { id: 'a', key: 'm', width: 1200, quantity: 7 },
+      { id: 'b', key: 'm', width: 850, quantity: 9 },
+      { id: 'c', key: 'm', width: 430, quantity: 5 },
+    ],
+    settings: bar,
+  });
+  assert.equal(res.unplaced.length, 0);
+  for (const sh of res.sheets) {
+    let end = 0;
+    for (const p of sh.placements) {
+      assert.ok(p.x >= end);
+      end = p.x + p.w;
+    }
+    assert.ok(end <= sh.width);
+  }
+});
+
+// ---------- Opciones ----------
+
+test('ofrece opciones distintas según el criterio y junta las iguales', () => {
+  const input = {
+    stock: [
+      { id: 'entera', key: 'f', width: 2000, height: 2000, quantity: null },
+      { id: 'ret', key: 'f', width: 700, height: 700, quantity: 1, isRemnant: true },
+    ],
+    pieces: [{ id: 'p', key: 'f', width: 600, height: 600, quantity: 1 }],
+    settings,
+  };
+  const opts = optimizeOptions(input);
+  const all = opts.flatMap((o) => o.modes).sort();
+  assert.deepEqual(all, ['fewer', 'remnants', 'waste']);
+  const remnantsFirst = opts.find((o) => o.modes.includes('remnants'));
+  assert.equal(remnantsFirst.result.sheets[0].stockId, 'ret');
+  const fewer = optimizeOptions({ ...input, pieces: [{ id: 'p', key: 'f', width: 600, height: 600, quantity: 1 }] });
+  assert.ok(fewer.length >= 1);
 });

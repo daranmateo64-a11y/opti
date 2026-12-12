@@ -1,12 +1,11 @@
 {
-  "name": "opti",
-  "version": "0.1.0",
-  "description": "Optimizador de corte de vidrio que minimiza el desperdicio real y aprovecha retazos",
+  "name": "optimiza",
+  "version": "2.0.0",
+  "description": "Optimizador de cortes de vidrio, aluminio y melamina que minimiza el desperdicio real y aprovecha sobrantes",
   "type": "module",
   "private": true,
   "scripts": {
     "test": "node --test",
-    "start": "npx --yes http-server -c-1 .",
-    "build": "node scripts/build.mjs"
+    "start": "npx --yes http-server -c-1 ."
   }
 }

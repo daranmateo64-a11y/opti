@@ -1,16 +1,13 @@
-// Optimizador de corte de vidrio (cortes guillotina).
+// Optimizador de cortes para planchas (vidrio, melamina) y barras (perfiles de aluminio).
 //
 // Idea central: no basta con elegir la plancha que deja menos sobrante.
 // Un sobrante grande puede volver al stock como retazo útil, mientras que
-// un sobrante chico es desperdicio. Por eso cada plancha candidata se evalúa
-// por el DESPERDICIO REAL (lo que no se coloca ni sirve como retazo) y no por
-// el área sobrante total.
+// un sobrante chico es desperdicio. Por eso cada plancha o barra candidata se
+// evalúa por el DESPERDICIO REAL (lo que no se coloca ni sirve como retazo).
+//
+// Las barras se tratan como planchas de alto 1: el "área" es el largo.
 
 const EPS = 1e-6;
-
-export function groupKey(type, thickness) {
-  return `${String(type ?? '').trim().toLowerCase()}|${Number(thickness)}`;
-}
 
 export function isUsefulRemnant(w, h, settings) {
   const a = settings.minRemnantWidth ?? 0;
@@ -32,10 +29,14 @@ const FITS = {
   bestShortSide: (f, w, h) => Math.min(f.w - w, f.h - h),
 };
 
-// Elige cómo partir el hueco libre después de colocar una pieza.
 // 'maxRect' deja el rectángulo restante más grande posible (favorece retazos útiles).
 // 'minRect' deja el rectángulo restante más chico (concentra el sobrante).
 const SPLITS = ['maxRect', 'minRect'];
+
+const SHEET_STRATEGIES = Object.keys(ORDERS).flatMap((order) =>
+  Object.keys(FITS).flatMap((fit) => SPLITS.map((split) => ({ order, fit, split }))),
+);
+const BAR_STRATEGIES = ['ffd', 'fill', 'fillReserve'];
 
 // Tamaño que ocupa una pieza dentro de un hueco, contando el ancho de corte.
 // Si la pieza toca exactamente el borde del hueco no hace falta corte.
@@ -80,15 +81,7 @@ export function packSheet(sheetW, sheetH, items, settings, strategy) {
       continue;
     }
     const f = free[best.i];
-    placements.push({
-      pieceId: item.pieceId,
-      label: item.label,
-      x: f.x,
-      y: f.y,
-      w: best.w,
-      h: best.h,
-      rotated: best.rotated,
-    });
+    placements.push({ pieceId: item.pieceId, label: item.label, x: f.x, y: f.y, w: best.w, h: best.h, rotated: best.rotated });
     free.splice(best.i, 1, ...splitFree(f, best.ew, best.eh, strategy.split));
   }
   return { placements, free, unplaced };
@@ -114,6 +107,87 @@ function splitFree(f, ew, eh, rule) {
   return (useHorizontal ? horizontal : vertical).filter((r) => r.w > EPS && r.h > EPS);
 }
 
+/**
+ * Elige qué piezas cortar de una barra y las ubica una tras otra desde la punta
+ * (después del despunte).
+ * 'ffd': de la más larga a la más corta, la que entre.
+ * 'fill': la combinación que más llena la barra.
+ * 'fillReserve': la que más llena dejando un sobrante útil al final.
+ */
+export function packBar(barLength, items, settings, strategy) {
+  const kerf = settings.kerf ?? 0;
+  const trim = settings.trim ?? 0;
+  const cap = barLength - trim;
+  const sorted = [...items].sort((a, b) => b.w - a.w);
+  let chosen;
+  if (strategy === 'ffd') {
+    chosen = [];
+    let used = 0;
+    for (const it of sorted) {
+      const fp = footprint(it.w, cap - used, kerf);
+      if (fp === null) continue;
+      chosen.push(it);
+      used += fp;
+    }
+  } else {
+    // Cada pieza ocupa largo + corte. El corte de la última puede caer fuera de la barra,
+    // por eso a la capacidad se le suma un corte. Con reserva, el corte de la última separa el sobrante.
+    const limit = strategy === 'fill' ? cap + kerf : cap - (settings.minRemnantWidth ?? 0);
+    chosen = limit > 0 ? bestSubset(sorted, limit, kerf) : [];
+  }
+
+  const placements = [];
+  let x = trim;
+  for (const it of chosen) {
+    placements.push({ pieceId: it.pieceId, label: it.label, x, y: 0, w: it.w, h: 1, rotated: false });
+    x += Math.min(it.w + kerf, barLength - x);
+  }
+  const taken = new Set(chosen);
+  const free = barLength - x > EPS ? [{ x, y: 0, w: barLength - x, h: 1 }] : [];
+  return { placements, free, unplaced: sorted.filter((it) => !taken.has(it)) };
+}
+
+// Subconjunto de piezas (cada una ocupa largo + corte) que más se acerca a `limit` sin pasarse.
+// Mochila acotada sobre milímetros enteros, agrupando las piezas del mismo largo.
+function bestSubset(items, limit, kerf) {
+  const cap = Math.floor(limit + EPS);
+  const byLen = new Map();
+  for (const it of items) {
+    if (!byLen.has(it.w)) byLen.set(it.w, []);
+    byLen.get(it.w).push(it);
+  }
+  const bundles = [];
+  for (const [len, list] of byLen) {
+    const weight = Math.ceil(len + kerf - EPS);
+    let left = list.length;
+    for (let k = 1; left > 0; k *= 2) {
+      const n = Math.min(k, left);
+      bundles.push({ len, n, weight: weight * n });
+      left -= n;
+    }
+  }
+  // from[s] = paquete con el que se llegó por primera vez a la suma s (-1: inalcanzable).
+  const from = new Int32Array(cap + 1).fill(-1);
+  from[0] = bundles.length;
+  for (let b = 0; b < bundles.length; b++) {
+    const w = bundles[b].weight;
+    for (let s = cap; s >= w; s--) {
+      if (from[s] === -1 && from[s - w] !== -1) from[s] = b;
+    }
+  }
+  let s = cap;
+  while (s > 0 && from[s] === -1) s--;
+  const count = new Map();
+  while (s > 0) {
+    const b = bundles[from[s]];
+    count.set(b.len, (count.get(b.len) || 0) + b.n);
+    s -= b.weight;
+  }
+  const chosen = [];
+  for (const [len, n] of count) chosen.push(...byLen.get(len).slice(0, n));
+  return chosen.sort((a, b) => b.w - a.w);
+}
+
 function evaluate(sheet, packed, settings) {
   const sheetArea = sheet.width * sheet.height;
   const placedArea = packed.placements.reduce((s, p) => s + p.w * p.h, 0);
@@ -128,97 +202,105 @@ function wasteRatio(m) {
   return m.placedArea > EPS ? m.wasteArea / m.placedArea : Infinity;
 }
 
-function compareCandidates(a, b) {
+function byWaste(a, b) {
   const ra = wasteRatio(a.metrics);
   const rb = wasteRatio(b.metrics);
   if (Math.abs(ra - rb) > 0.01) return ra - rb;
   // Empate: preferir consumir retazos antes que planchas enteras.
-  if (a.stock.isRemnant !== b.stock.isRemnant) return a.stock.isRemnant ? -1 : 1;
+  if (!!a.stock.isRemnant !== !!b.stock.isRemnant) return a.stock.isRemnant ? -1 : 1;
   // Luego colocar más área y, por último, usar la plancha más chica.
-  if (Math.abs(a.metrics.placedArea - b.metrics.placedArea) > EPS) {
-    return b.metrics.placedArea - a.metrics.placedArea;
-  }
+  if (Math.abs(a.metrics.placedArea - b.metrics.placedArea) > EPS) return b.metrics.placedArea - a.metrics.placedArea;
   return a.metrics.sheetArea - b.metrics.sheetArea;
 }
 
-function bestPack(stock, items, settings) {
+/**
+ * Criterios para elegir, en cada paso, de qué plancha o barra cortar.
+ * waste:    menor desperdicio real (el sobrante útil no cuenta como desperdicio).
+ * remnants: gastar primero los sobrantes del stock.
+ * fewer:    poner la mayor cantidad de piezas en cada plancha, para abrir menos.
+ */
+export const MODES = {
+  waste: byWaste,
+  remnants: (a, b) => {
+    if (!!a.stock.isRemnant !== !!b.stock.isRemnant) return a.stock.isRemnant ? -1 : 1;
+    return byWaste(a, b);
+  },
+  fewer: (a, b) => {
+    if (Math.abs(a.metrics.placedArea - b.metrics.placedArea) > EPS) return b.metrics.placedArea - a.metrics.placedArea;
+    return byWaste(a, b);
+  },
+};
+
+function bestPack(stock, items, settings, oneD, compare) {
   let best = null;
-  for (const order of Object.keys(ORDERS)) {
-    for (const fit of Object.keys(FITS)) {
-      for (const split of SPLITS) {
-        const packed = packSheet(stock.width, stock.height, items, settings, { order, fit, split });
-        if (!packed.placements.length) continue;
-        const cand = { stock, packed, metrics: evaluate(stock, packed, settings) };
-        if (!best || compareCandidates(cand, best) < 0) best = cand;
-      }
-    }
+  const list = oneD || !stock.grain ? items : items.map((it) => ({ ...it, rotate: false }));
+  for (const strategy of oneD ? BAR_STRATEGIES : SHEET_STRATEGIES) {
+    const packed = oneD
+      ? packBar(stock.width, list, settings, strategy)
+      : packSheet(stock.width, stock.height, list, settings, strategy);
+    if (!packed.placements.length) continue;
+    const cand = { stock, packed, metrics: evaluate(stock, packed, settings) };
+    if (!best || compare(cand, best) < 0) best = cand;
   }
   return best;
 }
 
-function expandPieces(pieces) {
+function expandPieces(pieces, oneD) {
   const items = [];
   for (const p of pieces) {
     const qty = Math.max(0, Math.floor(Number(p.quantity) || 0));
     for (let i = 0; i < qty; i++) {
-      items.push({
-        pieceId: p.id,
-        label: p.label || `${p.width}×${p.height}`,
-        w: Number(p.width),
-        h: Number(p.height),
-        rotate: p.rotate !== false,
-      });
+      items.push({ pieceId: p.id, label: p.label ?? '', w: Number(p.width), h: oneD ? 1 : Number(p.height), rotate: p.rotate !== false });
     }
   }
   return items;
 }
 
+const isUnlimitedQty = (q) => q === null || q === undefined || q === '';
+
 /**
- * stock:  [{ id, type, thickness, width, height, quantity (null = ilimitado), isRemnant }]
- * pieces: [{ id, label, type, thickness, width, height, quantity, rotate }]
+ * stock:  [{ id, key, width, height, quantity (vacío = ilimitado), isRemnant, grain }]
+ *         La fila original se devuelve en sheet.source para armar los retazos.
+ * pieces: [{ id, key, label, width, height, quantity, rotate }]
  * settings: { kerf, trim, minRemnantWidth, minRemnantHeight, reuseRemnants }
+ * oneD:   true para barras (sólo se usa el largo, en width).
+ * mode:   'waste' | 'remnants' | 'fewer'
  */
-export function optimize({ stock, pieces, settings }) {
-  const s = {
-    kerf: 0,
-    trim: 0,
-    minRemnantWidth: 300,
-    minRemnantHeight: 300,
-    reuseRemnants: true,
-    ...settings,
-  };
+export function optimize({ stock, pieces, settings, oneD = false, mode = 'waste' }) {
+  const s = { kerf: 0, trim: 0, minRemnantWidth: 300, minRemnantHeight: 300, reuseRemnants: true, ...settings };
+  const compare = MODES[mode] ?? MODES.waste;
 
   const groups = new Map();
   for (const p of pieces) {
-    const key = groupKey(p.type, p.thickness);
-    if (!groups.has(key)) groups.set(key, { type: p.type, thickness: Number(p.thickness), pieces: [] });
-    groups.get(key).pieces.push(p);
+    if (!groups.has(p.key)) groups.set(p.key, []);
+    groups.get(p.key).push(p);
   }
 
-  const result = { groups: [], sheets: [], unplaced: [], totals: null };
+  const result = { sheets: [], unplaced: [], totals: null };
   let remnantSeq = 0;
 
-  for (const [key, group] of groups) {
+  for (const [key, groupPieces] of groups) {
     const pool = stock
-      .filter((st) => groupKey(st.type, st.thickness) === key)
+      .filter((st) => st.key === key)
       .map((st) => ({
-        ...st,
+        id: st.id,
+        source: st,
+        isRemnant: !!st.isRemnant,
+        grain: !!st.grain,
         width: Number(st.width),
-        height: Number(st.height),
-        remaining: st.quantity === null || st.quantity === undefined || st.quantity === ''
-          ? Infinity
-          : Math.max(0, Math.floor(Number(st.quantity))),
+        height: oneD ? 1 : Number(st.height),
+        remaining: isUnlimitedQty(st.quantity) ? Infinity : Math.max(0, Math.floor(Number(st.quantity))),
       }));
-
-    let items = expandPieces(group.pieces);
+    const hadStock = pool.length > 0;
+    let items = expandPieces(groupPieces, oneD);
     const groupSheets = [];
 
     while (items.length) {
       let best = null;
       for (const st of pool) {
         if (st.remaining <= 0) continue;
-        const cand = bestPack(st, items, s);
-        if (cand && (!best || compareCandidates(cand, best) < 0)) best = cand;
+        const cand = bestPack(st, items, s, oneD, compare);
+        if (cand && (!best || compare(cand, best) < 0)) best = cand;
       }
       if (!best) break;
 
@@ -229,34 +311,28 @@ export function optimize({ stock, pieces, settings }) {
       if (s.reuseRemnants) {
         // Los retazos útiles que deja este corte quedan disponibles para lo que sigue.
         for (const r of remnants) {
-          pool.push({
-            id: `retazo-${++remnantSeq}`,
-            type: group.type,
-            thickness: group.thickness,
-            width: r.w,
-            height: r.h,
-            remaining: 1,
-            isRemnant: true,
-            fromJob: true,
-          });
-          r.reusedAs = `retazo-${remnantSeq}`;
+          const id = `retazo-${++remnantSeq}`;
+          pool.push({ id, source: best.stock.source, isRemnant: true, fromJob: true, grain: best.stock.grain, width: r.w, height: r.h, remaining: 1 });
+          r.reusedAs = id;
         }
       }
 
       const sheet = {
         index: result.sheets.length + 1,
-        groupKey: key,
-        type: group.type,
-        thickness: group.thickness,
+        key,
         stockId: best.stock.id,
-        isRemnant: !!best.stock.isRemnant,
+        source: best.stock.source,
+        isRemnant: best.stock.isRemnant,
         fromJob: !!best.stock.fromJob,
         width: best.stock.width,
         height: best.stock.height,
         placements: best.packed.placements,
         remnants,
         scraps: best.packed.free.filter((r) => !isUsefulRemnant(r.w, r.h, s)),
-        ...pick(best.metrics, ['sheetArea', 'placedArea', 'remnantArea', 'wasteArea']),
+        sheetArea: best.metrics.sheetArea,
+        placedArea: best.metrics.placedArea,
+        remnantArea: best.metrics.remnantArea,
+        wasteArea: best.metrics.wasteArea,
       };
       result.sheets.push(sheet);
       groupSheets.push(sheet);
@@ -268,10 +344,8 @@ export function optimize({ stock, pieces, settings }) {
       for (const r of sh.remnants) r.consumed = !!(r.reusedAs && consumed.has(r.reusedAs));
     }
 
-    const reason = pool.length ? 'No entra en ninguna plancha disponible' : 'No hay planchas de este tipo y espesor';
-    for (const it of items) result.unplaced.push({ ...it, type: group.type, thickness: group.thickness, reason });
-
-    result.groups.push({ key, type: group.type, thickness: group.thickness, sheets: groupSheets.map((x) => x.index) });
+    const reason = hadStock ? 'too-big' : 'no-stock';
+    for (const it of items) result.unplaced.push({ ...it, key, reason });
   }
 
   // Totales sobre material realmente sacado del stock (no se cuentan dos veces los retazos reutilizados).
@@ -282,6 +356,8 @@ export function optimize({ stock, pieces, settings }) {
   const remnantArea = finalRemnants.reduce((a, r) => a + r.w * r.h, 0);
   result.totals = {
     sheetsUsed: fromStock.length,
+    fullUsed: fromStock.filter((sh) => !sh.isRemnant).length,
+    remnantsUsed: fromStock.filter((sh) => sh.isRemnant).length,
     usedArea,
     placedArea,
     remnantArea,
@@ -291,6 +367,25 @@ export function optimize({ stock, pieces, settings }) {
   return result;
 }
 
-function pick(obj, keys) {
-  return Object.fromEntries(keys.map((k) => [k, obj[k]]));
+function signature(res) {
+  return res.sheets
+    .map((sh) => `${sh.stockId}:${sh.placements.map((p) => `${p.pieceId}@${p.x},${p.y},${p.w},${p.h}`).join(';')}`)
+    .join('|');
+}
+
+/**
+ * Calcula varias formas de cortar el mismo pedido, una por criterio.
+ * Si dos criterios dan exactamente el mismo corte, queda una sola opción.
+ * Devuelve [{ modes: ['waste', ...], result }].
+ */
+export function optimizeOptions(input) {
+  const options = [];
+  for (const mode of Object.keys(MODES)) {
+    const result = optimize({ ...input, mode });
+    const sig = signature(result);
+    const same = options.find((o) => o.sig === sig);
+    if (same) same.modes.push(mode);
+    else options.push({ sig, modes: [mode], result });
+  }
+  return options.map(({ modes, result }) => ({ modes, result }));
 }

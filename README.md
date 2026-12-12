@@ -1,72 +1,76 @@
-# Opti Vidrio
+# Optimizá
 
-Optimizador de cortes de vidrio que **no se queda con la plancha que deja menos sobrante, sino con la que deja menos desperdicio real**.
+Sistema de optimización de cortes para **vidrio, perfiles de aluminio y melamina**. Lleva el stock del taller y, para
+cada pedido, muestra varias formas de cortar con el **desperdicio real** de cada una.
 
 ## La idea
 
-Cortar las piezas de la plancha que deja menos área sobrante no siempre es lo mejor: si ese sobrante son tiras finas,
-no sirve para nada y es desperdicio. A veces conviene cortar de otra plancha (más grande) porque lo que sobra es un
-**retazo útil** que vuelve al stock.
+Cortar de la plancha o barra que deja menos sobrante no siempre es lo mejor: si ese sobrante es una tira chica, no
+sirve y es desperdicio. A veces conviene cortar de otra porque lo que sobra es un **sobrante útil** que vuelve al stock.
 
-Por eso cada sobrante se clasifica:
+- **Sobrante útil**: llega al tamaño mínimo de la configuración (en planchas, los dos lados en cualquier orientación;
+  en barras, el largo). Vuelve al stock al confirmar el corte.
+- **Desperdicio**: todo lo demás (tiras chicas, grosor del corte, despunte).
 
-- **Retazo útil**: mide al menos lo que pongas en *Retazo útil: lado mín.* × *otro lado mín.* (en cualquier orientación).
-  Vuelve al stock.
-- **Desperdicio**: todo lo demás (tiras chicas, ancho de corte, despunte de borde).
+## Materiales
 
-Para cada plancha o retazo disponible se prueban varias formas de acomodar las piezas (cortes guillotina, como se corta
-el vidrio) y se elige la que tenga **menor desperdicio por m² de pieza cortada**. A igual desperdicio se usan primero
-los retazos que ya tenés, después la que coloque más piezas y por último la plancha más chica.
+| Material | Stock | Corte |
+|---|---|---|
+| Vidrio | tipo, ancho, alto | por superficie, cortes guillotina; cada pieza se puede girar o no |
+| Aluminio | línea/tipo, color, largo (exterior) | por largo; corte 90°/90°, 45°/45° o 45°/90° |
+| Melamina | color, espesor, largo, ancho | por superficie; con "Veta" la pieza no se gira (el largo va en el sentido de la veta) |
 
-## Tipos y espesores
-
-No hace falta definirlos de antemano: cargá en el stock cada combinación que tengas (por ejemplo *Float incoloro 4 mm*,
-*Laminado 3+3 6 mm*, *Espejo 4 mm*…). Las piezas sólo se cortan de planchas del mismo tipo y espesor. Si una pieza no
-tiene plancha de su tipo/espesor, aparece como "sin colocar".
+Al empezar se eligen los materiales que se usan; los demás no aparecen. Se cambia desde el menú.
 
 ## Cómo se usa
 
-1. **Stock**: cargá todas las planchas y retazos que tenés (tipo, espesor, medidas, cantidad). Se guarda solo en el
-   navegador. Con *Descargar stock* te llevás una copia a un archivo y con *Cargar desde archivo* la recuperás.
-2. **Cortar**: elegí el vidrio (sólo aparecen los tipos y espesores que hay en el stock), ingresá ancho, alto y
-   cantidad de la pieza que necesitás y tocá *Buscar mejor corte*.
-3. Revisá el plan y tocá **Confirmar corte y actualizar stock**: se descuentan las planchas o retazos usados, los
-   retazos que se agotan desaparecen y los retazos útiles que sobran se agregan al stock.
+1. **Stock**: dentro de cada material el stock se separa en **lotes** (por proveedor, obra, lugar…). En cada lote se
+   agregan enteras (plancha, barra u hoja) o sobrantes, con cantidad (vacío = sin límite) y una nota.
+2. **Cortar**: se elige el lote (si hay uno solo aparece directo), el material y se cargan las piezas con nombre y
+   observación. *Ver opciones de corte* muestra hasta tres opciones:
+   - **Menos desperdicio** (recomendada).
+   - **Sobrantes primero**: gasta primero los sobrantes guardados.
+   - **Menos planchas/barras/hojas**: pone la mayor cantidad de piezas en cada una.
+   Si dos criterios dan el mismo corte, se muestran como una sola opción.
+3. **Confirmar este corte** descuenta lo usado y agrega los sobrantes útiles al mismo lote.
+   **Compartir PDF** arma el plan de corte para mandarlo (por ejemplo por WhatsApp) o imprimirlo.
 
-## Otras funciones
+La **ruedita** de cada material configura grosor del corte, despunte, tamaño mínimo de sobrante útil y si se reutilizan
+en el mismo trabajo los sobrantes que van saliendo.
 
-- Cantidad de planchas por medida (vacío = sin límite).
-- Retazos del stock marcados como tales (se usan con prioridad).
-- Los retazos útiles que salen de un corte se pueden reutilizar en el mismo trabajo.
-- Piezas con o sin rotación (por ejemplo vidrios con dibujo o veta).
-- Ancho de corte y despunte de borde configurables.
-- Fuera de claude.ai los datos se guardan en el navegador.
+En aluminio el largo es siempre el **exterior** (punta a punta). El cálculo no descuenta el ahorro de encastrar cortes
+a 45° entre piezas vecinas, así que el sobrante real puede ser un poco mayor que el calculado.
 
-## En el teléfono (sin cuenta)
+## Datos
+
+Todo se guarda en el teléfono (almacenamiento del navegador). Desde el menú se descarga una **copia de seguridad** y se
+vuelve a cargar. El stock de la versión anterior (sólo vidrio) se pasa solo a Vidrio, lote "General"; si un mismo tipo
+tenía varios espesores, el espesor queda en el nombre del tipo.
+
+## En el teléfono
 
 Página: https://daranmateo64-a11y.github.io/opti/ (GitHub Pages, publicada desde esta rama, carpeta raíz).
 
-Se puede instalar como app: en Android, Chrome → menú ⋮ → *Instalar app* (o *Agregar a pantalla principal*);
-en iPhone, Safari → Compartir → *Agregar a inicio*. Una vez instalada funciona sin internet. El stock se guarda en el
-teléfono, así que conviene usar *Descargar stock* cada tanto como copia de seguridad.
+Se instala como app: en Android, Chrome → menú ⋮ → *Instalar app*; en iPhone, Safari → Compartir → *Agregar a inicio*.
+Instalada funciona sin internet.
 
-## En claude.ai
+## En la computadora
 
-La app está publicada en claude.ai: https://claude.ai/artifact/X3kFxCtRrDBZH9Yn7Q2qia
-
-Ahí el stock y los ajustes se guardan en el servidor, no en el navegador. Para actualizarla después de cambiar el
-código: `npm run build` arma `dist/opti-vidrio.html` (una sola página con todo embebido), que es lo que se publica.
-
-## Abrir la página en la computadora
-
-Es una página estática, sin instalación. Servila con cualquier servidor estático y abrí `index.html`:
+Es una página estática. Servila con cualquier servidor estático:
 
 ```sh
 python3 -m http.server 8000
 # abrir http://localhost:8000
 ```
 
-## Tests
+## Código
+
+- `src/optimizer.js`: optimizador (planchas con cortes guillotina y barras con mochila acotada) y las tres opciones.
+- `src/materials.js`: definición de cada material.
+- `src/stock.js`: descontar un corte del stock y resumen.
+- `src/store.js`: guardado y migración.
+- `src/pdf.js`: generador de PDF propio (funciona sin conexión).
+- `src/tour.js`: guía de la primera vez.
 
 ```sh
 npm test

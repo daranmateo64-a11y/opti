@@ -1,6 +1,6 @@
 // Permite usar la app sin conexión. Primero intenta la red (para tener siempre la última versión)
 // y si no hay señal usa la copia guardada.
-const CACHE = 'opti-vidrio-v1';
+const CACHE = 'optimiza-v1';
 const FILES = [
   './',
   './index.html',
@@ -9,7 +9,14 @@ const FILES = [
   './src/app.js',
   './src/optimizer.js',
   './src/stock.js',
-  './icons/icon.svg',
+  './src/materials.js',
+  './src/store.js',
+  './src/pdf.js',
+  './src/tour.js',
+  './icons/favicon.png',
+  './icons/logo-mark.png',
+  './icons/logo-mark.jpg',
+  './icons/logo-full.jpg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
