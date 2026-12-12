@@ -59,17 +59,17 @@ export const MATERIALS = {
 
 export const CUT_ANGLES = ['90/90', '45/45', '45/90'];
 
-/** Etiqueta de cada ítem del stock: entera (hoja o barra), sobra o retazo. Sobra y retazo son sobrantes. */
-export const KINDS = ['full', 'sobra', 'retazo'];
+/** Etiqueta de cada ítem del stock: entera (hoja o barra) o sobrante. */
+export const KINDS = ['full', 'sobra'];
 
 export function kindLabel(mat, kind) {
-  if (kind === 'sobra') return 'Sobra';
-  if (kind === 'retazo') return 'Retazo';
+  if (kind === 'sobra') return 'Sobrante';
   return MATERIALS[mat].unit.charAt(0).toUpperCase() + MATERIALS[mat].unit.slice(1);
 }
 
 export function kindOf(row) {
-  if (KINDS.includes(row.kind)) return row.kind;
+  if (row.kind === 'full') return 'full';
+  if (row.kind === 'sobra' || row.kind === 'retazo') return 'sobra';
   return row.isRemnant ? 'sobra' : 'full';
 }
 

@@ -27,17 +27,17 @@ Al empezar se eligen los materiales que se usan; los demás no aparecen. Se camb
 Abajo hay tres secciones: **Cortar**, **Stock** e **Historial**. Arriba, el material (si se usa más de uno), la ruedita
 de configuración y el menú.
 
-1. **Stock**: se elige el lote y se toca *+ Agregar*: tipo, medida, etiqueta (**Hoja/Barra**, **Sobra** o **Retazo**),
+1. **Stock**: se elige el lote y se toca *+ Agregar*: tipo, medida, etiqueta (**Hoja/Barra** o **Sobrante**),
    cantidad (o *sin límite*) y nota. Si ya existe la misma medida del mismo tipo, con la misma etiqueta y nota, se suma
    a la cantidad. El stock se ve agrupado por tipo: se toca un tipo y se abren todas sus medidas, con − / + para la
    cantidad y tocando la medida se edita. Hay buscador por tipo, medida o nota.
 2. **Cortar**: se elige el lote (si hay uno solo aparece directo), el tipo, y se cargan las medidas (A, B, C…) con
    cantidad, nombre y observación. *Ver opciones de corte* muestra hasta tres opciones:
    - **Menos desperdicio** (★ recomendada).
-   - **Sobrantes primero**: gasta primero sobras y retazos.
+   - **Sobrantes primero**: gasta primero los sobrantes.
    - **Menos hojas/barras**: pone la mayor cantidad de piezas en cada una.
-   Cada opción tiene su dibujo dentro de un recuadro fijo, con las medidas de la hoja y de cada pieza y sobra.
-3. **Confirmar este corte** descuenta lo usado, agrega las sobras útiles al mismo lote y guarda el corte en el
+   Cada opción tiene su dibujo dentro de un recuadro fijo, con la hoja de origen y sus medidas, las piezas (naranja), los sobrantes (verde) y el desperdicio (rojo rayado).
+3. **Confirmar este corte** descuenta lo usado, agrega los sobrantes útiles al mismo lote y guarda el corte en el
    **Historial**, desde donde se puede volver a mandar el **PDF**.
 
 ## Datos

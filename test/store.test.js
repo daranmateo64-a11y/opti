@@ -39,3 +39,10 @@ test('normalize completa ajustes faltantes', () => {
   assert.equal(s.settings.aluminum.kerf, 3);
   assert.equal(s.settings.aluminum.minLength, 500);
 });
+
+test('la etiqueta "retazo" de versiones anteriores pasa a sobrante', () => {
+  const s = normalize({ stock: { glass: [{ type: 'Float', width: 1, height: 1, kind: 'retazo' }, { type: 'Float', width: 1, height: 1, isRemnant: false }] } });
+  assert.equal(s.stock.glass[0].kind, 'sobra');
+  assert.equal(s.stock.glass[0].isRemnant, true);
+  assert.equal(s.stock.glass[1].kind, 'full');
+});

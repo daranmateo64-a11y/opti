@@ -1,6 +1,6 @@
 // Permite usar la app sin conexión. Primero intenta la red (para tener siempre la última versión)
 // y si no hay señal usa la copia guardada.
-const CACHE = 'optimiza-v2';
+const CACHE = 'optimiza-v3';
 const FILES = [
   './',
   './index.html',

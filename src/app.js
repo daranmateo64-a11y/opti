@@ -238,7 +238,7 @@ function renderStock() {
 
 function typeGroup(g, forceOpen, lot) {
   const m = M();
-  const counts = { full: 0, sobra: 0, retazo: 0 };
+  const counts = { full: 0, sobra: 0 };
   let area = 0;
   let unlimited = false;
   for (const r of g.rows) {
@@ -252,8 +252,7 @@ function typeGroup(g, forceOpen, lot) {
   }
   const parts = [];
   if (counts.full || unlimited) parts.push(unlimited ? `${cap(m.units)} sin límite` : plural(counts.full, m.unit, m.units));
-  if (counts.sobra) parts.push(plural(counts.sobra, 'sobra', 'sobras'));
-  if (counts.retazo) parts.push(plural(counts.retazo, 'retazo', 'retazos'));
+  if (counts.sobra) parts.push(plural(counts.sobra, 'sobrante', 'sobrantes'));
 
   const open = forceOpen || openTypes.has(g.key);
   const section = el('section', { class: `type-group${open ? ' open' : ''}` });
@@ -730,7 +729,7 @@ $('#run').addEventListener('click', run);
 
 const MODE_INFO = {
   waste: { title: () => 'Menos desperdicio', text: 'Lo que se tira es lo mínimo.' },
-  remnants: { title: () => 'Sobrantes primero', text: 'Gasta primero sobras y retazos.' },
+  remnants: { title: () => 'Sobrantes primero', text: 'Gasta primero los sobrantes.' },
   fewer: { title: (m) => `Menos ${m.units}`, text: 'Más piezas en cada una.' },
 };
 
@@ -774,13 +773,13 @@ function pieceText(p, m) {
 }
 
 function sheetTitle(s, i, m) {
-  const origin = s.fromJob ? 'sobra de este corte' : kindLabel(m, kindOf(s.source)).toLowerCase();
+  const origin = s.fromJob ? 'sobrante de este mismo corte' : kindLabel(m, kindOf(s.source)).toLowerCase();
   const lot = lastRun.lotId === 'all' && !s.fromJob ? ` · lote ${lotName(s.source.lotId, m)}` : '';
-  return `#${i + 1} · ${cap(origin)} ${sizeText(m, s.width, s.height)}${lot}`;
+  return `#${i + 1} · Sale de: ${origin} ${sizeText(m, s.width, s.height)} mm${lot}`;
 }
 
 function sheetMeta(s, m) {
-  return `${plural(s.placements.length, 'pieza', 'piezas')} · aprovechado ${pct(s.placedArea, s.sheetArea)} · sobra útil ${amountText(m, s.remnantArea)} · desperdicio ${amountText(m, s.wasteArea)}`;
+  return `${plural(s.placements.length, 'pieza', 'piezas')} · aprovechado ${pct(s.placedArea, s.sheetArea)} · ${plural(s.remnants.filter((r) => !r.consumed).length, 'sobrante', 'sobrantes')} (${amountText(m, s.remnantArea)}) · desperdicio ${amountText(m, s.wasteArea)}`;
 }
 
 function svgEl(tag, attrs, text) {
@@ -819,12 +818,24 @@ function dimension(svg, x1, y1, x2, y2, label, font, vertical) {
   }
 }
 
+// Colores del dibujo: la hoja de origen clara, piezas naranja, sobrantes verde y desperdicio rojo rayado.
+const PLAN_COLORS = {
+  sheet: { glass: '#cfe6ef', aluminum: '#d7dade', melamine: '#ead2b0' },
+  piece: '#f07c1e',
+  pieceText: '#1a0d00',
+  remnant: '#3fae5a',
+  remnantText: '#ffffff',
+  waste: '#d9483b',
+};
+
+let patternSeq = 0;
+
 function drawPlan(s, m, pieceInfo) {
   const oneD = MATERIALS[m].oneD;
   const W = s.width;
-  const H = oneD ? W * 0.07 : s.height;
+  const H = oneD ? W * 0.075 : s.height;
   const big = Math.max(W, H);
-  const font = oneD ? H * 0.55 : big * 0.05;
+  const font = oneD ? H * 0.5 : big * 0.05;
   const margin = font * 2;
   const svg = svgEl('svg', {
     viewBox: oneD ? `${-W * 0.01} ${-margin} ${W * 1.02} ${H + margin + font * 0.3}` : `${-margin} ${-margin} ${W + margin * 1.15} ${H + margin * 1.15}`,
@@ -832,22 +843,37 @@ function drawPlan(s, m, pieceInfo) {
     'aria-label': 'Plan de corte',
     preserveAspectRatio: 'xMidYMid meet',
   });
-  const stroke = oneD ? H / 25 : big / 350;
-  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'var(--waste)', stroke: 'var(--waste-stroke)', 'stroke-width': stroke }));
+  const stroke = oneD ? H / 30 : big / 400;
 
-  // Medidas de la hoja o barra entera.
+  // Rayado rojo para el desperdicio.
+  const pid = `waste-${++patternSeq}`;
+  const step = oneD ? H * 0.35 : big / 45;
+  const pattern = svgEl('pattern', { id: pid, width: step, height: step, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  pattern.append(svgEl('rect', { width: step, height: step, fill: PLAN_COLORS.waste, 'fill-opacity': 0.35 }), svgEl('line', { x1: 0, y1: 0, x2: 0, y2: step, stroke: PLAN_COLORS.waste, 'stroke-width': step * 0.45 }));
+  const defs = svgEl('defs', {});
+  defs.append(pattern);
+  svg.append(defs);
+
+  // La hoja o barra de donde sale el corte.
+  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: PLAN_COLORS.sheet[m], stroke: '#ffffff', 'stroke-width': stroke * 1.5 }));
   dimension(svg, 0, -margin * 0.45, W, -margin * 0.45, `${Math.round(W)}`, font * 0.9, false);
   if (!oneD) dimension(svg, -margin * 0.45, 0, -margin * 0.45, H, `${Math.round(H)}`, font * 0.9, true);
 
   const Y = (v) => (oneD ? 0 : v);
   const HH = (v) => (oneD ? H : v);
+
+  for (const r of s.scraps) {
+    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: `url(#${pid})`, stroke: PLAN_COLORS.waste, 'stroke-width': stroke }));
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), [sizeText(m, r.w, r.h)], font * 0.6, '#7a1a12');
+  }
   for (const r of s.remnants) {
-    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: 'var(--remnant)', stroke: 'var(--remnant-stroke)', 'stroke-width': stroke, 'stroke-dasharray': `${stroke * 4} ${stroke * 3}` }));
-    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`sobra ${sizeText(m, r.w, r.h)}`] : [r.consumed ? 'se usa' : 'sobra', sizeText(m, r.w, r.h)], font * 0.8, '#bff0bb');
+    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: PLAN_COLORS.remnant, stroke: '#ffffff', 'stroke-width': stroke, 'stroke-dasharray': `${stroke * 5} ${stroke * 3}` }));
+    const title = r.consumed ? 'se vuelve a usar' : 'Sobrante';
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`${title} ${sizeText(m, r.w, r.h)}`] : [title, sizeText(m, r.w, r.h)], font * 0.85, PLAN_COLORS.remnantText);
   }
   for (const p of s.placements) {
     const info = pieceInfo(p);
-    const attrs = { fill: 'var(--piece)', stroke: 'var(--piece-stroke)', 'stroke-width': stroke };
+    const attrs = { fill: PLAN_COLORS.piece, stroke: '#1a0d00', 'stroke-width': stroke };
     if (oneD && info.angle && info.angle !== '90/90') {
       const d = Math.min(H * 0.8, p.w / 4);
       const r = info.angle === '45/45' ? d : 0;
@@ -857,7 +883,7 @@ function drawPlan(s, m, pieceInfo) {
     }
     const size = `${info.size}${info.rotated ? ' ↻' : ''}`;
     const lines = oneD ? [info.name ? `${info.name} ${size}` : size] : info.name ? [info.name, size] : [size];
-    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font, '#ffffff');
+    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font, PLAN_COLORS.pieceText);
   }
   return el('div', { class: `plan-box${oneD ? ' bar' : ''}` }, svg);
 }
@@ -930,7 +956,16 @@ function renderResults() {
     );
     card.append(actions);
   }
-  card.append(el('div', { class: 'legend' }, el('span', { class: 'l-piece', text: 'Pieza' }), el('span', { class: 'l-remnant', text: 'Sobra útil' }), el('span', { class: 'l-waste', text: 'Desperdicio' })));
+  card.append(
+    el(
+      'div',
+      { class: 'legend' },
+      el('span', { class: 'l-sheet', text: def.oneD ? 'Barra' : 'Hoja' }),
+      el('span', { class: 'l-piece', text: 'Pieza' }),
+      el('span', { class: 'l-remnant', text: 'Sobrante (vuelve al stock)' }),
+      el('span', { class: 'l-waste', text: 'Desperdicio' }),
+    ),
+  );
   res.sheets.forEach((s, i) => {
     const info = (p) => ({ ...pieceText(p, m), angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null });
     card.append(el('div', { class: 'sheet' }, el('h3', { text: sheetTitle(s, i, m) }), el('div', { class: 'meta', text: sheetMeta(s, m) }), drawPlan(s, m, info)));
@@ -941,7 +976,7 @@ function renderResults() {
 function confirmCut(opt, actions) {
   const m = lastRun.material;
   const res = opt.result;
-  const note = `Sobra del ${today()}`;
+  const note = `Sobrante del ${today()}`;
   state.stock[m] = applyCut(state.stock[m], res, uid, (src, w, h) => makeRemnant(m, src, w, h, note));
   // Quedan en la lista sólo las piezas que no entraron.
   const pending = new Map();
@@ -967,7 +1002,7 @@ function confirmCut(opt, actions) {
     el('p', {
       class: 'ok',
       style: 'grid-column:1/-1;margin:0',
-      text: `Listo. Se descontaron ${plural(t.fullUsed, def.unit, def.units)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}, y se agregaron ${plural(t.remnantCount, 'sobra', 'sobras')} al stock. Quedó guardado en el Historial.`,
+      text: `Listo. Se descontaron ${plural(t.fullUsed, def.unit, def.units)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}, y se agregaron ${plural(t.remnantCount, 'sobrante nuevo', 'sobrantes nuevos')} al stock. Quedó guardado en el Historial.`,
     }),
     el('button', { type: 'button', text: 'Ver stock', onclick: () => showTab('stock') }),
     el('button', { type: 'button', text: 'PDF', onclick: (e) => sharePlan(plan, e.currentTarget) }),
@@ -998,7 +1033,7 @@ function buildPlan(opt) {
     summary: [
       ['Piezas cortadas', String(res.sheets.reduce((a, s) => a + s.placements.length, 0))],
       [`${cap(def.units)} del stock`, `${t.fullUsed} enteras · ${t.remnantsUsed} sobr.`],
-      ['Sobras que vuelven', `${t.remnantCount} · ${amountText(m, t.remnantArea)}`],
+      ['Sobrantes que vuelven', `${t.remnantCount} · ${amountText(m, t.remnantArea)}`],
       ['Desperdicio real', `${amountText(m, t.wasteArea)} (${pct(t.wasteArea, t.usedArea)})`],
     ],
     warning: res.unplaced.length ? `Sin colocar: ${unplacedText(res, m)}` : '',
@@ -1020,7 +1055,8 @@ function buildPlan(opt) {
         const info = pieceText(p, m);
         return { x: p.x, y: p.y, w: p.w, h: p.h, label: `${info.name ? `${info.name} ` : ''}${info.size}${info.rotated ? ' (girada)' : ''}`, angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null };
       }),
-      remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${r.consumed ? 'se usa' : 'sobra'} ${sizeText(m, r.w, r.h)}` })),
+      remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${r.consumed ? 'se vuelve a usar' : 'Sobrante'} ${sizeText(m, r.w, r.h)}` })),
+      scraps: s.scraps.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h })),
     })),
   };
 }
@@ -1144,11 +1180,11 @@ function settingsFields(m) {
       ? { key: 'trim', label: 'Despunte de la punta (mm)', help: 'Lo que se recorta de la punta de la barra para escuadrarla.', step: 1 }
       : { key: 'trim', label: 'Despunte de cada borde (mm)', help: 'Lo que se recorta de los bordes antes de cortar.', step: 1 },
   ];
-  if (oneD) fields.push({ key: 'minLength', label: 'Sobra útil: largo mínimo (mm)', help: 'Un pedazo más corto que esto se cuenta como desperdicio.', step: 10 });
+  if (oneD) fields.push({ key: 'minLength', label: 'Sobrante útil: largo mínimo (mm)', help: 'Un pedazo más corto que esto se cuenta como desperdicio.', step: 10 });
   else
     fields.push(
-      { key: 'minW', label: 'Sobra útil: lado mínimo (mm)', help: 'Un sobrante más chico que esto se cuenta como desperdicio.', step: 10 },
-      { key: 'minH', label: 'Sobra útil: otro lado mínimo (mm)', help: 'Se mide en cualquier orientación.', step: 10 },
+      { key: 'minW', label: 'Sobrante útil: lado mínimo (mm)', help: 'Un sobrante más chico que esto se cuenta como desperdicio.', step: 10 },
+      { key: 'minH', label: 'Sobrante útil: otro lado mínimo (mm)', help: 'Se mide en cualquier orientación.', step: 10 },
     );
   return fields;
 }
@@ -1174,7 +1210,7 @@ function renderSettings() {
     s.reuse = reuse.checked;
     save();
   });
-  box.append(el('label', { class: 'check-line' }, reuse, 'Usar en el mismo trabajo las sobras que van saliendo'));
+  box.append(el('label', { class: 'check-line' }, reuse, 'Usar en el mismo trabajo los sobrantes que van saliendo'));
 }
 
 $('#gear').addEventListener('click', () => {
@@ -1318,7 +1354,7 @@ function startGuide() {
       target: '.bottom-nav [data-tab="stock"]',
       before: () => showTab('stock'),
       title: 'Stock',
-      text: `Acá está todo lo que tenés en el taller, agrupado por tipo. Tocás un tipo y ves todas sus medidas con su etiqueta: ${m.unit}, sobra o retazo.`,
+      text: `Acá está todo lo que tenés en el taller, agrupado por tipo. Tocás un tipo y ves todas sus medidas con su etiqueta: ${m.unit} o sobrante.`,
     },
     { target: '#lot-bar', title: 'Lotes', text: 'El stock se puede separar en lotes (por proveedor, obra o lugar). Con ✎ le cambiás el nombre y con ＋ creás otro.' },
     { target: '#add-item', title: 'Cargar', text: 'Tocás acá, escribís el tipo y la medida y guardás. Si ya tenés esa misma medida del mismo tipo, se suma a la cantidad.' },
@@ -1331,10 +1367,10 @@ function startGuide() {
     {
       target: '#run',
       title: 'Opciones de corte',
-      text: 'La app te muestra varias formas de cortar con el desperdicio de cada una y el dibujo con las medidas. Elegís la que te conviene, la confirmás y las sobras útiles vuelven solas al stock.',
+      text: 'La app te muestra varias formas de cortar con el desperdicio de cada una y el dibujo con las medidas. Elegís la que te conviene, la confirmás y los sobrantes vuelven solos al stock.',
     },
     { target: '.bottom-nav [data-tab="history"]', title: 'Historial', text: 'Cada corte que confirmás queda guardado acá, con su plan en PDF para volver a mandarlo.' },
-    { target: '#gear', title: 'Configuración', text: 'En la ruedita ponés el grosor del corte, el despunte y desde qué medida una sobra sirve. Cada material tiene la suya.' },
+    { target: '#gear', title: 'Configuración', text: 'En la ruedita ponés el grosor del corte, el despunte y desde qué medida un sobrante sirve. Cada material tiene la suya.' },
     { target: '#menu-btn', title: 'Menú', text: 'Acá elegís qué materiales usás, hacés copias de seguridad y podés volver a ver esta guía.' },
   ];
   startTour(steps, () => showTab('stock'));

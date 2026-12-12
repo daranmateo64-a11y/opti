@@ -38,7 +38,8 @@ export function normalize(saved) {
   // Etiqueta de cada ítem (versiones anteriores sólo distinguían entera o sobrante).
   for (const m of MATERIAL_IDS) {
     for (const r of s.stock[m]) {
-      if (!['full', 'sobra', 'retazo'].includes(r.kind)) r.kind = r.isRemnant ? 'sobra' : 'full';
+      // "Retazo" ya no existe: pasa a sobrante.
+      r.kind = r.kind === 'full' ? 'full' : r.kind === 'sobra' || r.kind === 'retazo' || r.isRemnant ? 'sobra' : 'full';
       r.isRemnant = r.kind !== 'full';
     }
   }
@@ -75,7 +76,7 @@ export function migrateV1(old) {
     height: r.height,
     quantity: r.quantity ?? '',
     isRemnant: !!r.isRemnant,
-    kind: r.isRemnant ? 'retazo' : 'full',
+    kind: r.isRemnant ? 'sobra' : 'full',
     note: '',
   }));
   const os = old?.settings ?? {};

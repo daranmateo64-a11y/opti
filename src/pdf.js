@@ -154,11 +154,13 @@ const C = {
   ink: '#1a1a1a',
   muted: '#666666',
   orange: '#e2700f',
-  piece: '#fde3c8',
+  sheet: '#e9eef1',
+  sheetStroke: '#555555',
+  piece: '#fbc89a',
   pieceStroke: '#b35a08',
-  remnant: '#d9f0d4',
-  remnantStroke: '#3d8b37',
-  waste: '#f6d6d1',
+  remnant: '#bfe8c8',
+  remnantStroke: '#2f8a46',
+  waste: '#f4c2bc',
   wasteStroke: '#b5473a',
   line: '#cccccc',
 };
@@ -256,7 +258,7 @@ export function planPdf(plan) {
   // Leyenda.
   ensure(30);
   let lx = M;
-  for (const [label, fill, stroke] of [['Pieza', C.piece, C.pieceStroke], ['Sobrante útil (vuelve al stock)', C.remnant, C.remnantStroke], ['Desperdicio', C.waste, C.wasteStroke]]) {
+  for (const [label, fill, stroke] of [['Pieza', C.piece, C.pieceStroke], ['Sobrante (vuelve al stock)', C.remnant, C.remnantStroke], ['Desperdicio', C.waste, C.wasteStroke]]) {
     doc.rect(lx, y - 8, 10, 10, { fill, stroke });
     doc.text(lx + 14, y, label, { size: 8.5, color: C.muted });
     lx += 22 + textWidth(label, 8.5);
@@ -275,7 +277,7 @@ export function planPdf(plan) {
     const X = (v) => M + v * scale;
     const Y = (v) => top + (s.oneD ? 0 : v * scale);
     const H = (v) => (s.oneD ? drawH : v * scale);
-    doc.rect(M, top, s.width * scale, drawH, { fill: C.waste, stroke: C.wasteStroke, lw: 0.7 });
+    doc.rect(M, top, s.width * scale, drawH, { fill: C.sheet, stroke: C.sheetStroke, lw: 0.9 });
 
     const label = (x, yy, w, h, text) => {
       const size = Math.min(9, h / 2.4, (w * 0.92) / Math.max(1, textWidth(text, 1)));
@@ -283,6 +285,9 @@ export function planPdf(plan) {
       doc.text(x + w / 2, yy + h / 2 + size * 0.35, text, { size, color: C.ink, align: 'center' });
     };
 
+    for (const r of s.scraps ?? []) {
+      doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.waste, stroke: C.wasteStroke });
+    }
     for (const r of s.remnants) {
       doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.remnant, stroke: C.remnantStroke, dash: true });
       label(X(r.x), Y(r.y), r.w * scale, H(r.h), r.label);
