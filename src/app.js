@@ -746,7 +746,9 @@ async function sharePdf(opt, button) {
     });
     const filename = `plan-de-corte-${def.name.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.pdf`;
     const file = new File([bytes], filename, { type: 'application/pdf' });
-    if (navigator.canShare?.({ files: [file] })) {
+    if (androidApp) {
+      androidApp.shareFile(await toBase64(file), filename, 'application/pdf');
+    } else if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: 'Plan de corte' }).catch(() => {});
     } else {
       download(file, filename);
@@ -756,7 +758,21 @@ async function sharePdf(opt, button) {
   }
 }
 
-function download(blob, filename) {
+// Dentro de la app de Android, compartir y guardar archivos lo hace el teléfono.
+const androidApp = window.OptimizaAndroid ?? null;
+
+async function toBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s);
+}
+
+async function download(blob, filename) {
+  if (androidApp) {
+    androidApp.saveFile(await toBase64(blob), filename, blob.type || 'application/octet-stream');
+    return;
+  }
   const a = el('a', { href: URL.createObjectURL(blob), download: filename });
   document.body.append(a);
   a.click();

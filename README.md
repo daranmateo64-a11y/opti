@@ -75,3 +75,15 @@ python3 -m http.server 8000
 ```sh
 npm test
 ```
+
+## APK para Android
+
+`android/` tiene una app nativa mínima que abre la página publicada a pantalla completa (por eso se actualiza sola)
+y le da a la página compartir el PDF y guardar la copia de seguridad en *Descargas*.
+
+```sh
+ANDROID_HOME=~/android-sdk KEYSTORE=optimiza-firma.jks KEYSTORE_PASS=... android/build.sh
+```
+
+Necesita `build-tools;35.0.0` y `platforms;android-35`. El archivo de firma (`.jks`) no está en el repositorio:
+hay que guardarlo, porque las versiones nuevas del APK tienen que firmarse con el mismo para instalarse encima.
