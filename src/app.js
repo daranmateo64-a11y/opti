@@ -1,6 +1,6 @@
 import { optimizeOptions } from './optimizer.js';
-import { applyCut, summarize, isUnlimited } from './stock.js';
-import { MATERIALS, MATERIAL_IDS, CUT_ANGLES, keyOf, labelOf, sizeText, isComplete, toOptimizer, makeRemnant, amountText } from './materials.js';
+import { applyCut, isUnlimited } from './stock.js';
+import { MATERIALS, MATERIAL_IDS, CUT_ANGLES, KINDS, kindLabel, kindOf, keyOf, labelOf, sizeOf, sizeText, isComplete, toOptimizer, makeRemnant, amountText } from './materials.js';
 import { load, normalize, migrateV1, uid, STORAGE_KEY } from './store.js';
 import { planPdf } from './pdf.js';
 import { startTour } from './tour.js';
@@ -34,12 +34,19 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const today = () => new Date().toLocaleDateString('es-AR');
 const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %` : '–');
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const ITEM_PLURAL = { vidrio: 'vidrios', perfil: 'perfiles', melamina: 'melaminas' };
+const norm = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
 function ensureLot(m) {
   if (!state.lots[m].length) state.lots[m].push({ id: uid(), name: 'General' });
   // Filas sin lote (por ejemplo de una copia vieja) van al primero.
   const ids = new Set(state.lots[m].map((l) => l.id));
   for (const r of state.stock[m]) if (!ids.has(r.lotId)) r.lotId = state.lots[m][0].id;
+}
+
+function setKind(row, kind) {
+  row.kind = kind;
+  row.isRemnant = kind !== 'full';
 }
 
 // ---------- Utilidades de pantalla ----------
@@ -72,60 +79,42 @@ const ICONS = {
 };
 
 const DESCRIPTIONS = {
-  glass: 'Planchas, por tipo. Corte por superficie.',
+  glass: 'Hojas, por tipo. Corte por superficie.',
   aluminum: 'Barras de perfil, por línea y color. Corte por largo.',
   melamine: 'Hojas, por color y espesor. Con o sin veta.',
 };
 
-function stat(k, v) {
-  return el('div', { class: 'stat' }, el('div', { class: 'v', text: v }), el('div', { class: 'k', text: k }));
-}
-
-// En pantallas angostas cada fila se ve como tarjeta y cada celda lleva el título de su columna.
-function buildTable(columns, rows, makeRowAttrs) {
-  const table = el('table');
-  const thead = el('thead', {}, el('tr', {}, ...columns.map((c) => el('th', { text: c.label }))));
-  const tbody = el('tbody');
-  for (const row of rows) {
-    const tr = el('tr', makeRowAttrs?.(row) ?? {});
-    for (const c of columns) {
-      const td = c.cell(row);
-      td.dataset.label = c.label;
-      if (c.full) td.classList.add('full');
-      tr.append(td);
-    }
-    tbody.append(tr);
+/** Pide tocar dos veces un botón peligroso antes de actuar. */
+function confirmTap(button, question, action) {
+  if (button.dataset.armed) {
+    delete button.dataset.armed;
+    action();
+    return;
   }
-  table.append(thead, tbody);
-  return table;
+  const original = button.textContent;
+  button.dataset.armed = '1';
+  button.textContent = question;
+  setTimeout(() => {
+    if (!button.dataset.armed) return;
+    delete button.dataset.armed;
+    button.textContent = original;
+  }, 3500);
 }
 
-function inputCell(row, key, type, attrs = {}, onChange) {
-  const input = el('input', { type, ...attrs });
-  if (type === 'checkbox') input.checked = !!row[key];
-  else input.value = row[key] ?? '';
-  input.addEventListener(type === 'checkbox' ? 'change' : 'input', () => {
-    row[key] = type === 'checkbox' ? input.checked : type === 'number' && input.value !== '' ? Number(input.value) : input.value;
-    save();
-    onChange?.();
-  });
-  return el('td', { class: type === 'checkbox' ? 'check' : null }, input);
-}
-
-function selectCell(row, key, options, onChange) {
-  const sel = el('select', {}, ...options.map(([value, label]) => el('option', { value: String(value), text: label })));
-  sel.value = String(row[key]);
-  sel.addEventListener('change', () => {
-    const opt = options.find(([v]) => String(v) === sel.value);
-    row[key] = opt ? opt[0] : sel.value;
-    save();
-    onChange?.();
-  });
-  return el('td', {}, sel);
-}
-
-function deleteCell(onDelete) {
-  return el('td', {}, el('button', { type: 'button', class: 'del', title: 'Quitar', 'aria-label': 'Quitar', text: '✕', onclick: onDelete }));
+function stepper(value, onChange, { min = 0, disabled = false } = {}) {
+  const input = el('input', { type: 'number', min, inputmode: 'numeric', value, disabled, 'aria-label': 'Cantidad' });
+  const set = (v) => {
+    input.value = Math.max(min, v);
+    onChange(Number(input.value));
+  };
+  input.addEventListener('input', () => input.value !== '' && onChange(Math.max(min, Number(input.value) || 0)));
+  return el(
+    'div',
+    { class: 'stepper' },
+    el('button', { type: 'button', text: '−', 'aria-label': 'Restar', disabled, onclick: () => set((Number(input.value) || 0) - 1) }),
+    input,
+    el('button', { type: 'button', class: 'plus', text: '+', 'aria-label': 'Sumar', disabled, onclick: () => set((Number(input.value) || 0) + 1) }),
+  );
 }
 
 // ---------- Navegación ----------
@@ -136,12 +125,7 @@ function renderMatNav() {
   nav.hidden = list.length <= 1;
   nav.replaceChildren(
     ...list.map((m) =>
-      el(
-        'button',
-        { type: 'button', 'aria-pressed': String(m === mat()), onclick: () => setMaterial(m) },
-        svgIcon(ICONS[m]),
-        el('span', { text: MATERIALS[m].name }),
-      ),
+      el('button', { type: 'button', 'aria-pressed': String(m === mat()), onclick: () => setMaterial(m) }, svgIcon(ICONS[m]), el('span', { text: MATERIALS[m].name })),
     ),
   );
 }
@@ -155,352 +139,627 @@ function setMaterial(m) {
 function showTab(name) {
   state.tab = name;
   save();
-  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-  for (const t of document.querySelectorAll('.tab')) t.hidden = t.id !== `tab-${name}`;
-  if (name !== 'cut') return;
-  renderCutLot();
-  if (!state.pieces[mat()].length && combos().length) addPiece(false);
-  else renderPieces();
+  for (const b of document.querySelectorAll('.bottom-nav button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${name}`;
+  if (name === 'cut') renderCut();
+  if (name === 'stock') renderStock();
+  if (name === 'history') renderHistory();
+  window.scrollTo(0, 0);
 }
 
-for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
+for (const b of document.querySelectorAll('.bottom-nav button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
 function renderAll() {
   if (!state.enabled[mat()]) state.material = enabledList()[0] ?? 'glass';
   ensureLot(mat());
   document.body.dataset.material = mat();
   renderMatNav();
-  renderStock();
-  renderCutLot();
-  renderPieces();
   $('#results').replaceChildren();
+  lastRun = null;
   showTab(state.tab);
 }
 
 // ---------- Stock ----------
 
-const STOCK_HINTS = {
-  glass: 'Cargá las planchas y los sobrantes que tenés. Todo se guarda solo en este teléfono.',
-  aluminum: 'Cargá las barras y los sobrantes de perfil. Medí siempre el largo exterior, de punta a punta.',
-  melamine: 'Cargá las hojas y los sobrantes. El largo es el sentido de la veta.',
-};
+const openTypes = new Set();
 
-const closedLots = new Set();
-let renamingLot = null;
-let deletingLot = null;
-
-function renderStockSummary() {
-  const m = M();
-  const groups = summarize(stockOf(), (r) => keyOf(mat(), r), (r) => labelOf(mat(), r), (r) => isComplete(mat(), r));
-  const box = $('#stock-summary');
-  box.replaceChildren(
-    ...groups.map((g) =>
-      stat(g.label, `${g.unlimited ? 'sin límite' : plural(g.full, m.unit, m.units)} · ${plural(g.remnants, 'sobrante', 'sobrantes')}`),
-    ),
-  );
-  if (!groups.length) box.append(el('p', { class: 'hint', text: 'Todavía no cargaste nada.' }));
-  refreshDatalists();
+function viewLot() {
+  const lots = lotsOf();
+  const v = state.viewLot[mat()];
+  if (v === 'all' && lots.length > 1) return 'all';
+  return lots.some((l) => l.id === v) ? v : lots[0].id;
 }
 
-function refreshDatalists() {
+function lotName(id, m = mat()) {
+  if (id === 'all') return 'Todos los lotes';
+  return lotsOf(m).find((l) => l.id === id)?.name ?? '–';
+}
+
+function renderLotBar() {
+  const lots = lotsOf();
+  const sel = $('#stock-lot');
+  const options = [...(lots.length > 1 ? [['all', 'Todos los lotes']] : []), ...lots.map((l) => [l.id, `Lote: ${l.name}`])];
+  sel.replaceChildren(...options.map(([v, t]) => el('option', { value: v, text: t })));
+  sel.value = viewLot();
+  $('#lot-edit').disabled = sel.value === 'all';
+}
+
+$('#stock-lot').addEventListener('change', (e) => {
+  state.viewLot[mat()] = e.target.value;
+  save();
+  renderStock();
+});
+
+function rowMatches(row, q) {
+  if (!q) return true;
+  const { w, h } = sizeOf(mat(), row);
+  const hay = `${labelOf(mat(), row)} ${sizeText(mat(), w, h)} ${w}x${h} ${row.note ?? ''} ${kindLabel(mat(), kindOf(row))}`;
+  return norm(hay.replace(/×/g, 'x')).includes(norm(q.replace(/×/g, 'x')));
+}
+
+function rowArea(row) {
+  const { w, h } = sizeOf(mat(), row);
+  return w * h;
+}
+
+function renderStock() {
+  const m = M();
+  renderLotBar();
+  ensureDatalists();
+  $('#add-item').textContent = `+ Agregar ${m.item}`;
+  const lot = viewLot();
+  const q = $('#stock-search').value.trim();
+  const rows = stockOf().filter((r) => (lot === 'all' || r.lotId === lot) && isComplete(mat(), r));
+  const units = rows.reduce((a, r) => a + (isUnlimited(r.quantity) ? 0 : Number(r.quantity) || 0), 0);
+  $('#stock-count').textContent = plural(units, m.item, ITEM_PLURAL[m.item]);
+
+  const groups = new Map();
+  for (const r of rows) {
+    const k = keyOf(mat(), r);
+    if (!groups.has(k)) groups.set(k, { key: k, label: labelOf(mat(), r), rows: [] });
+    groups.get(k).rows.push(r);
+  }
+  const list = [...groups.values()]
+    .map((g) => ({ ...g, shown: g.rows.filter((r) => rowMatches(r, q)) }))
+    .filter((g) => g.shown.length)
+    .sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }));
+
+  const box = $('#type-list');
+  if (!rows.length) {
+    box.replaceChildren(el('p', { class: 'hint', text: `Todavía no hay nada cargado en este lote. Tocá "+ Agregar ${m.item}".` }));
+    return;
+  }
+  if (!list.length) {
+    box.replaceChildren(el('p', { class: 'hint', text: 'No hay nada que coincida con la búsqueda.' }));
+    return;
+  }
+  box.replaceChildren(...list.map((g) => typeGroup(g, !!q || list.length === 1, lot)));
+}
+
+function typeGroup(g, forceOpen, lot) {
+  const m = M();
+  const counts = { full: 0, sobra: 0, retazo: 0 };
+  let area = 0;
+  let unlimited = false;
+  for (const r of g.rows) {
+    if (isUnlimited(r.quantity)) {
+      unlimited = true;
+      continue;
+    }
+    const n = Number(r.quantity) || 0;
+    counts[kindOf(r)] += n;
+    area += n * rowArea(r);
+  }
+  const parts = [];
+  if (counts.full || unlimited) parts.push(unlimited ? `${cap(m.units)} sin límite` : plural(counts.full, m.unit, m.units));
+  if (counts.sobra) parts.push(plural(counts.sobra, 'sobra', 'sobras'));
+  if (counts.retazo) parts.push(plural(counts.retazo, 'retazo', 'retazos'));
+
+  const open = forceOpen || openTypes.has(g.key);
+  const section = el('section', { class: `type-group${open ? ' open' : ''}` });
+  const head = el(
+    'button',
+    {
+      type: 'button',
+      class: 'type-head',
+      'aria-expanded': String(open),
+      onclick: () => {
+        if (openTypes.has(g.key)) openTypes.delete(g.key);
+        else openTypes.add(g.key);
+        renderStock();
+      },
+    },
+    el('span', { class: 'tn' }, el('b', { text: g.label }), el('span', { text: parts.join(' · ') || 'sin unidades' })),
+    el('span', { class: 'area', text: amountText(mat(), area) }),
+    el('span', { class: 'chev', text: '▶' }),
+  );
+  section.append(head);
+  if (open) {
+    const sorted = [...g.shown].sort((a, b) => KINDS.indexOf(kindOf(a)) - KINDS.indexOf(kindOf(b)) || rowArea(b) - rowArea(a));
+    section.append(
+      el(
+        'div',
+        { class: 'type-items' },
+        ...sorted.map((r) => itemCard(r, lot)),
+        el('button', { type: 'button', class: 'link', text: `+ Agregar ${g.label}`, onclick: () => openItemDialog(null, g.rows[0]) }),
+      ),
+    );
+  }
+  return section;
+}
+
+function itemCard(row, lot) {
+  const m = mat();
+  const { w, h } = sizeOf(m, row);
+  const kind = kindOf(row);
+  const unlimited = isUnlimited(row.quantity);
+  const qty = Number(row.quantity) || 0;
+  const change = (d) => {
+    const n = Math.max(0, qty + d);
+    if (n === 0 && kind !== 'full') state.stock[m] = stockOf().filter((r) => r !== row);
+    else row.quantity = n;
+    save();
+    renderStock();
+  };
+  return el(
+    'div',
+    { class: `item${!unlimited && qty === 0 ? ' zero' : ''}` },
+    el(
+      'button',
+      { type: 'button', class: 'item-main', 'aria-label': 'Editar', onclick: () => openItemDialog(row) },
+      el('div', { class: 'item-size' }, sizeText(m, w, h).replace('×', ' × '), el('small', { text: ' mm' }), el('span', { class: 'pen', text: '✎' })),
+      el(
+        'div',
+        { class: 'item-info' },
+        el('span', { class: `tag tag-${kind}`, text: kindLabel(m, kind) }),
+        el('span', { text: amountText(m, w * h) }),
+        lot === 'all' ? el('span', { text: lotName(row.lotId) }) : null,
+        row.note ? el('span', { class: 'item-note', text: row.note }) : null,
+      ),
+    ),
+    unlimited
+      ? el('div', { class: 'qty' }, el('span', { class: 'n' }, '∞', el('small', { text: 'sin límite' })))
+      : el(
+          'div',
+          { class: 'qty' },
+          el('button', { type: 'button', text: '−', 'aria-label': 'Restar uno', onclick: () => change(-1) }),
+          el('span', { class: 'n' }, String(qty), el('small', { text: qty === 1 ? 'unidad' : 'unid.' })),
+          el('button', { type: 'button', class: 'plus', text: '+', 'aria-label': 'Sumar uno', onclick: () => change(1) }),
+        ),
+  );
+}
+
+$('#stock-search').addEventListener('input', renderStock);
+$('#add-item').addEventListener('click', () => openItemDialog(null));
+
+function ensureDatalists() {
   for (const key of ['type', 'color', 'thickness']) {
     const values = new Map();
     for (const r of stockOf()) {
       const v = String(r[key] ?? '').trim();
-      if (v && !values.has(v.toLowerCase())) values.set(v.toLowerCase(), v);
+      if (v && !values.has(norm(v))) values.set(norm(v), v);
     }
     $(`#dl-${key}`).replaceChildren(...[...values.values()].map((v) => el('option', { value: v })));
   }
 }
 
-function stockColumns(lot) {
+// ---------- Cargar / editar ítem ----------
+
+let editing = null; // { row (original o null), draft }
+
+function openItemDialog(row, preset) {
   const m = M();
-  const onChange = renderStockSummary;
-  const cols = m.attrs.map((a) => ({
-    label: a.label,
-    cell: (row) => inputCell(row, a.key, a.number ? 'number' : 'text', a.number ? { min: 0, step: 0.5, list: `dl-${a.key}`, inputmode: 'decimal' } : { list: `dl-${a.key}`, autocapitalize: 'sentences' }, onChange),
-  }));
-  for (const d of m.dims) {
-    cols.push({
-      label: `${d.label} (mm)`,
-      cell: (row) => inputCell(row, d.key, 'number', { min: 0, placeholder: m.oneD ? 'exterior' : 'mm', inputmode: 'decimal' }, onChange),
-    });
-  }
-  cols.push(
-    { label: 'Cantidad', cell: (row) => inputCell(row, 'quantity', 'number', { min: 0, placeholder: '∞', inputmode: 'numeric' }, onChange) },
-    { label: 'Es', cell: (row) => selectCell(row, 'isRemnant', [[false, `${cap(m.unit)} entera`], [true, 'Sobrante']], onChange) },
-    { label: 'Nota', full: true, cell: (row) => inputCell(row, 'note', 'text', { placeholder: 'Opcional' }) },
-    {
-      label: '',
-      cell: (row) =>
-        deleteCell(() => {
-          state.stock[mat()] = stockOf().filter((r) => r !== row);
-          save();
-          renderStock();
-        }),
-    },
-  );
-  return cols;
+  const lot = viewLot();
+  const base = row ?? {
+    lotId: lot === 'all' ? lotsOf()[0].id : lot,
+    kind: 'full',
+    quantity: 1,
+    note: '',
+    ...Object.fromEntries(m.attrs.map((a) => [a.key, preset?.[a.key] ?? ''])),
+  };
+  editing = { row, draft: { ...base, kind: kindOf(base) } };
+  $('#item-title').textContent = row ? `Editar ${m.item}` : `Agregar ${m.item}`;
+  $('#item-delete').hidden = !row;
+  $('#item-save-more').hidden = !!row;
+  $('#item-error').hidden = true;
+  renderItemFields();
+  $('#item-dlg').showModal();
+  const first = [...$('#item-fields').querySelectorAll('input')].find((i) => i.value === '' && i.type !== 'checkbox');
+  first?.focus();
 }
 
-function lotCard(lot) {
+function renderItemFields() {
   const m = M();
-  const rows = stockOf().filter((r) => r.lotId === lot.id);
-  const details = el('details', { class: 'card lot', open: !closedLots.has(lot.id) });
-  details.addEventListener('toggle', () => (details.open ? closedLots.delete(lot.id) : closedLots.add(lot.id)));
-
-  const summary = el('summary');
-  if (renamingLot === lot.id) {
-    const input = el('input', { type: 'text', value: lot.name, 'aria-label': 'Nombre del lote' });
-    const ok = () => {
-      lot.name = input.value.trim() || lot.name;
-      renamingLot = null;
-      save();
-      renderStock();
-      renderCutLot();
-    };
-    input.addEventListener('keydown', (e) => e.key === 'Enter' && ok());
-    input.addEventListener('click', (e) => e.preventDefault());
-    summary.append(el('div', { class: 'lot-edit' }, input, el('button', { type: 'button', class: 'primary', text: 'OK', onclick: (e) => (e.preventDefault(), ok()) })));
-    queueMicrotask(() => {
-      input.focus();
-      input.select();
+  const d = editing.draft;
+  const box = $('#item-fields');
+  const bind = (input, key, number) =>
+    input.addEventListener('input', () => {
+      d[key] = number ? (input.value === '' ? '' : Number(input.value)) : input.value;
     });
-  } else {
-    summary.append(
-      el('span', { class: 'lot-name', text: lot.name }),
-      el('span', { class: 'lot-count', text: plural(rows.length, 'ítem', 'ítems') }),
-      el(
-        'span',
-        { class: 'lot-tools' },
-        el('button', { type: 'button', title: 'Cambiar nombre', 'aria-label': 'Cambiar nombre', text: '✎', onclick: (e) => (e.preventDefault(), (renamingLot = lot.id), renderStock()) }),
-        el('button', { type: 'button', title: 'Borrar lote', 'aria-label': 'Borrar lote', text: '🗑', onclick: (e) => (e.preventDefault(), (deletingLot = lot.id), (details.open = true), renderStock()) }),
-      ),
-    );
-  }
+  const fields = [];
 
-  const body = el('div', { class: 'lot-body' });
-  if (deletingLot === lot.id) {
-    body.append(
-      el(
-        'div',
-        { class: 'note' },
-        el('p', { text: `¿Borrar el lote "${lot.name}"${rows.length ? ` con sus ${plural(rows.length, 'ítem', 'ítems')}` : ''}? No se puede deshacer.` }),
-        el(
-          'div',
-          { class: 'row' },
-          el('button', {
-            type: 'button',
-            class: 'danger',
-            text: 'Borrar lote',
-            onclick: () => {
-              state.lots[mat()] = lotsOf().filter((l) => l !== lot);
-              state.stock[mat()] = stockOf().filter((r) => r.lotId !== lot.id);
-              deletingLot = null;
-              ensureLot(mat());
-              save();
-              renderStock();
-              renderCutLot();
-            },
-          }),
-          el('button', { type: 'button', text: 'Cancelar', onclick: () => ((deletingLot = null), renderStock()) }),
-        ),
-      ),
-    );
+  if (lotsOf().length > 1) {
+    const sel = el('select', {}, ...lotsOf().map((l) => el('option', { value: l.id, text: l.name })));
+    sel.value = d.lotId;
+    sel.addEventListener('change', () => (d.lotId = sel.value));
+    fields.push(el('label', { class: 'field' }, 'Lote', sel));
   }
-  if (rows.length) body.append(buildTable(stockColumns(lot), rows, (row) => ({ 'data-id': row.id })));
-  else body.append(el('p', { class: 'hint', text: `Este lote está vacío. Agregá una ${m.unit} entera o un sobrante.` }));
-  body.append(
-    el(
-      'div',
-      { class: 'row add-row' },
-      el('button', { type: 'button', text: `+ ${cap(m.unit)} entera`, onclick: () => addStockRow(lot, false) }),
-      el('button', { type: 'button', text: '+ Sobrante', onclick: () => addStockRow(lot, true) }),
+  for (const a of m.attrs) {
+    const input = el('input', {
+      type: a.number ? 'number' : 'text',
+      value: d[a.key] ?? '',
+      list: `dl-${a.key}`,
+      inputmode: a.number ? 'decimal' : null,
+      autocapitalize: 'sentences',
+      placeholder: a.number ? 'mm' : 'Escribí o elegí uno cargado',
+    });
+    bind(input, a.key, a.number);
+    fields.push(el('label', { class: 'field' }, a.label, input));
+  }
+  const dimInputs = m.dims.map((dim) => {
+    const input = el('input', { type: 'number', min: 0, inputmode: 'decimal', value: d[dim.key] ?? '', placeholder: 'mm' });
+    bind(input, dim.key, true);
+    return el('label', { class: 'field' }, `${dim.label} (mm)${m.oneD ? ' · exterior' : ''}`, input);
+  });
+  fields.push(dimInputs.length === 2 ? el('div', { class: 'dims-row' }, dimInputs[0], el('span', { class: 'x', text: '×' }), dimInputs[1]) : dimInputs[0]);
+
+  const seg = el(
+    'div',
+    { class: 'seg', role: 'group' },
+    ...KINDS.map((k) =>
+      el('button', {
+        type: 'button',
+        text: kindLabel(mat(), k),
+        'aria-pressed': String(d.kind === k),
+        onclick: (e) => {
+          d.kind = k;
+          for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+        },
+      }),
     ),
   );
-  details.append(summary, body);
-  return details;
+  fields.push(el('div', { class: 'field' }, 'Es', seg));
+
+  const unlimited = isUnlimited(d.quantity);
+  const qtyBox = el('div');
+  const drawQty = () => qtyBox.replaceChildren(stepper(isUnlimited(d.quantity) ? 1 : d.quantity, (v) => (d.quantity = v), { min: 0, disabled: isUnlimited(d.quantity) }));
+  drawQty();
+  const unl = el('input', { type: 'checkbox' });
+  unl.checked = unlimited;
+  unl.addEventListener('change', () => {
+    d.quantity = unl.checked ? '' : 1;
+    drawQty();
+  });
+  fields.push(el('div', { class: 'field' }, 'Cantidad', el('div', { class: 'row' }, qtyBox, el('label', { class: 'check-line' }, unl, 'Sin límite'))));
+
+  const note = el('input', { type: 'text', value: d.note ?? '', placeholder: 'Opcional', autocapitalize: 'sentences' });
+  bind(note, 'note');
+  fields.push(el('label', { class: 'field' }, 'Nota', note));
+  box.replaceChildren(...fields);
 }
 
-function renderStock() {
-  const m = M();
-  $('#stock-title').textContent = `Stock de ${m.name.toLowerCase()}`;
-  $('#stock-hint').textContent = STOCK_HINTS[mat()];
-  $('#lots').replaceChildren(...lotsOf().map(lotCard));
-  renderStockSummary();
+/** Otra fila igual (mismo lote, tipo, medida, etiqueta y nota) para apilar la cantidad. */
+function findTwin(row) {
+  const m = mat();
+  const k = keyOf(m, row);
+  const s = sizeOf(m, row);
+  return stockOf().find((r) => {
+    if (r === row || r.lotId !== row.lotId || kindOf(r) !== kindOf(row) || keyOf(m, r) !== k) return false;
+    const t = sizeOf(m, r);
+    return t.w === s.w && t.h === s.h && norm(r.note) === norm(row.note);
+  });
 }
 
-function addStockRow(lot, isRemnant) {
+function saveItem(keepOpen) {
   const m = M();
-  const inLot = stockOf().filter((r) => r.lotId === lot.id);
-  const prev = inLot.at(-1) ?? stockOf().at(-1) ?? {};
-  const prevFull = [...inLot].reverse().find((r) => !r.isRemnant);
-  const row = { id: uid(), lotId: lot.id, isRemnant, quantity: 1, note: '' };
-  for (const a of m.attrs) row[a.key] = prev[a.key] ?? '';
-  for (const d of m.dims) row[d.key] = !isRemnant && prevFull ? prevFull[d.key] : '';
-  stockOf().push(row);
-  closedLots.delete(lot.id);
+  const d = editing.draft;
+  for (const a of m.attrs) if (!a.number && typeof d[a.key] === 'string') d[a.key] = d[a.key].trim().replace(/\s+/g, ' ');
+  d.note = String(d.note ?? '').trim();
+  if (!isComplete(mat(), d)) {
+    const err = $('#item-error');
+    err.textContent = `Completá ${[...m.attrs.map((a) => a.label.toLowerCase()), 'las medidas'].join(', ')}.`;
+    err.hidden = false;
+    return;
+  }
+  let target = editing.row;
+  if (target) Object.assign(target, d);
+  else {
+    target = { id: uid(), ...d };
+    stockOf().push(target);
+  }
+  setKind(target, d.kind);
+  const twin = findTwin(target);
+  if (twin) {
+    twin.quantity = isUnlimited(twin.quantity) || isUnlimited(target.quantity) ? '' : (Number(twin.quantity) || 0) + (Number(target.quantity) || 0);
+    state.stock[mat()] = stockOf().filter((r) => r !== target);
+    target = twin;
+  }
+  openTypes.add(keyOf(mat(), target));
+  if (viewLot() !== 'all') state.viewLot[mat()] = target.lotId;
   save();
   renderStock();
-  const tr = document.querySelector(`tr[data-id="${row.id}"]`);
-  const empty = [...(tr?.querySelectorAll('input') ?? [])].find((i) => i.value === '');
-  (empty ?? tr?.querySelector('input'))?.focus();
+  if (keepOpen) {
+    const next = { ...d, quantity: 1, note: '' };
+    for (const dim of m.dims) next[dim.key] = '';
+    editing = { row: null, draft: next };
+    renderItemFields();
+    $('#item-fields').querySelector('input[placeholder="mm"]')?.focus();
+  } else {
+    $('#item-dlg').close();
+  }
 }
 
-$('#add-lot').addEventListener('click', () => {
-  const lot = { id: uid(), name: `Lote ${lotsOf().length + 1}` };
-  lotsOf().push(lot);
-  renamingLot = lot.id;
-  save();
-  renderStock();
-  renderCutLot();
+$('#item-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  saveItem(false);
 });
+$('#item-save-more').addEventListener('click', () => saveItem(true));
+$('#item-cancel').addEventListener('click', () => $('#item-dlg').close());
+$('#item-delete').addEventListener('click', (e) =>
+  confirmTap(e.currentTarget, '¿Seguro? Tocá de nuevo', () => {
+    state.stock[mat()] = stockOf().filter((r) => r !== editing.row);
+    save();
+    $('#item-dlg').close();
+    renderStock();
+  }),
+);
+
+// ---------- Lotes ----------
+
+let editingLot = null;
+
+function openLotDialog(lot) {
+  editingLot = lot;
+  $('#lot-title').textContent = lot ? 'Lote' : 'Nuevo lote';
+  $('#lot-name').value = lot ? lot.name : `Lote ${lotsOf().length + 1}`;
+  $('#lot-delete').hidden = !lot;
+  $('#lot-delete').textContent = 'Borrar lote';
+  $('#lot-delete-box').replaceChildren(
+    lot ? el('p', { class: 'hint small', text: 'Borrar el lote borra también todo su stock.' }) : '',
+  );
+  $('#lot-dlg').showModal();
+  $('#lot-name').select();
+}
+
+$('#lot-add').addEventListener('click', () => openLotDialog(null));
+$('#lot-edit').addEventListener('click', () => openLotDialog(lotsOf().find((l) => l.id === viewLot())));
+$('#lot-cancel').addEventListener('click', () => $('#lot-dlg').close());
+$('#lot-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('#lot-name').value.trim();
+  if (!name) return;
+  if (editingLot) editingLot.name = name;
+  else {
+    const lot = { id: uid(), name };
+    lotsOf().push(lot);
+    state.viewLot[mat()] = lot.id;
+  }
+  save();
+  $('#lot-dlg').close();
+  renderStock();
+});
+$('#lot-delete').addEventListener('click', (e) =>
+  confirmTap(e.currentTarget, '¿Seguro? Tocá de nuevo', () => {
+    const id = editingLot.id;
+    state.lots[mat()] = lotsOf().filter((l) => l.id !== id);
+    state.stock[mat()] = stockOf().filter((r) => r.lotId !== id);
+    ensureLot(mat());
+    save();
+    $('#lot-dlg').close();
+    renderStock();
+  }),
+);
 
 // ---------- Cortar ----------
 
 const CUT_HINTS = {
-  glass: 'Ingresá las medidas de cada pieza. "Rotar" deja girarla para aprovechar mejor la plancha.',
-  aluminum: 'Ingresá el largo exterior de cada pieza (de punta a punta) y cómo va cortada en cada extremo.',
-  melamine: 'El largo es el sentido de la veta. Tildá "Veta" si la pieza tiene que respetarla y no se puede girar.',
+  glass: '"Girar" deja rotar la pieza para aprovechar mejor la hoja.',
+  aluminum: 'Largo exterior, de punta a punta, y cómo va cortada en cada extremo.',
+  melamine: 'Largo = sentido de la veta. Marcá "Veta" si la pieza no se puede girar.',
 };
 
 function lotsWithStock() {
   return lotsOf().filter((l) => stockOf().some((r) => r.lotId === l.id && isComplete(mat(), r)));
 }
 
-function renderCutLot() {
-  const sel = $('#cut-lot');
+/** Tipos disponibles en el lote elegido para cortar. */
+function cutTypes() {
+  const lot = state.cutLot[mat()];
+  const map = new Map();
+  for (const r of stockOf()) {
+    if ((lot !== 'all' && r.lotId !== lot) || !isComplete(mat(), r)) continue;
+    const k = keyOf(mat(), r);
+    if (!map.has(k)) map.set(k, { key: k, label: labelOf(mat(), r), row: r });
+  }
+  return [...map.values()].sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }));
+}
+
+function renderCut() {
+  const m = M();
+  // Lote
   const lots = lotsWithStock();
   let options;
   if (!lots.length) options = [['all', '–']];
   else if (lots.length === 1) options = [[lots[0].id, lots[0].name]];
   else options = [['all', 'Todos los lotes'], ...lots.map((l) => [l.id, l.name])];
-  sel.replaceChildren(...options.map(([v, t]) => el('option', { value: v, text: t })));
-  sel.disabled = options.length === 1;
-  const current = state.cutLot[mat()];
-  sel.value = options.some(([v]) => v === current) ? current : options[0][0];
-  state.cutLot[mat()] = sel.value;
+  const lotSel = $('#cut-lot');
+  lotSel.replaceChildren(...options.map(([v, t]) => el('option', { value: v, text: t })));
+  lotSel.disabled = options.length === 1;
+  lotSel.value = options.some(([v]) => v === state.cutLot[mat()]) ? state.cutLot[mat()] : options[0][0];
+  state.cutLot[mat()] = lotSel.value;
+
+  // Tipo
+  $('#cut-type-label').textContent = m.typeLabel;
+  const types = cutTypes();
+  const typeSel = $('#cut-type');
+  typeSel.replaceChildren(...types.map((t) => el('option', { value: t.key, text: t.label })));
+  typeSel.disabled = !types.length;
+  if (!types.some((t) => t.key === state.cutType[mat()])) state.cutType[mat()] = types[0]?.key ?? '';
+  typeSel.value = state.cutType[mat()];
+
+  $('#cut-empty').hidden = types.length > 0;
+  $('#cut-empty').textContent = `Primero cargá ${m.item === 'melamina' ? 'melaminas' : `los ${ITEM_PLURAL[m.item]}`} en la sección Stock.`;
+  $('#cut-form').hidden = !types.length;
   $('#cut-hint').textContent = CUT_HINTS[mat()];
+  if (types.length && !state.pieces[mat()].length) newPiece();
+  renderPieces();
 }
 
 $('#cut-lot').addEventListener('change', (e) => {
   state.cutLot[mat()] = e.target.value;
   save();
-  renderPieces();
+  $('#results').replaceChildren();
+  renderCut();
+});
+$('#cut-type').addEventListener('change', (e) => {
+  state.cutType[mat()] = e.target.value;
+  save();
   $('#results').replaceChildren();
 });
 
-/** Combinaciones de material disponibles en el lote elegido. */
-function combos() {
-  const lot = state.cutLot[mat()];
-  const rows = stockOf().filter((r) => lot === 'all' || r.lotId === lot);
-  return summarize(rows, (r) => keyOf(mat(), r), (r) => labelOf(mat(), r), (r) => isComplete(mat(), r));
-}
+const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : letter(Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
 
-function materialCell(row) {
-  const list = combos();
-  const current = keyOf(mat(), row);
-  const sel = el('select', {}, ...list.map((g) => el('option', { value: g.key, text: g.label })));
-  if (!list.some((g) => g.key === current)) {
-    const label = labelOf(mat(), row);
-    sel.prepend(el('option', { value: current, text: label ? `${label} (sin stock)` : 'Elegí…' }));
-  }
-  sel.value = current;
-  sel.addEventListener('change', () => {
-    const g = list.find((x) => x.key === sel.value);
-    if (!g) return;
-    for (const a of M().attrs) row[a.key] = g.row[a.key];
-    save();
-  });
-  return el('td', {}, sel);
-}
-
-function pieceColumns() {
+function pieceCard(p, i) {
   const m = M();
-  const cols = [{ label: 'Material', full: true, cell: materialCell }];
-  for (const d of m.dims) {
-    cols.push({ label: `${d.label} (mm)`, cell: (row) => inputCell(row, d.key, 'number', { min: 0, placeholder: m.oneD ? 'exterior' : 'mm', inputmode: 'decimal' }) });
-  }
-  cols.push({ label: 'Cantidad', cell: (row) => inputCell(row, 'quantity', 'number', { min: 1, inputmode: 'numeric' }) });
-  if (m.oneD) {
-    cols.push({ label: 'Corte', cell: (row) => selectCell(row, 'angle', CUT_ANGLES.map((a) => [a, a.replace('/', '° / ') + '°'])) });
-  } else if (m.turn) {
-    cols.push({
-      label: m.turn.label,
-      cell: (row) => {
-        if (row[m.turn.key] === undefined) row[m.turn.key] = m.turn.default;
-        return inputCell(row, m.turn.key, 'checkbox', { 'aria-label': m.turn.label });
-      },
+  const field = (key, placeholder, cls = '') => {
+    const input = el('input', { type: 'number', min: 0, inputmode: 'decimal', placeholder, value: p[key] ?? '', class: cls, 'aria-label': placeholder });
+    input.addEventListener('input', () => {
+      p[key] = input.value === '' ? '' : Number(input.value);
+      save();
     });
+    return input;
+  };
+  const text = (key, placeholder) => {
+    const input = el('input', { type: 'text', placeholder, value: p[key] ?? '', autocapitalize: 'sentences', 'aria-label': placeholder });
+    input.addEventListener('input', () => {
+      p[key] = input.value;
+      save();
+    });
+    return input;
+  };
+
+  let dims;
+  if (m.oneD) {
+    const sel = el('select', { 'aria-label': 'Corte' }, ...CUT_ANGLES.map((a) => el('option', { value: a, text: `${a.replace('/', '° / ')}°` })));
+    sel.value = p.angle ?? '90/90';
+    sel.addEventListener('change', () => {
+      p.angle = sel.value;
+      save();
+    });
+    dims = el('div', { class: 'dims one' }, field('length', 'Largo ext.'), sel);
+  } else {
+    const [a, b] = m.dims;
+    dims = el('div', { class: 'dims' }, field(a.key, a.label), el('span', { class: 'x', text: '×' }), field(b.key, b.label));
   }
-  cols.push(
-    { label: 'Nombre', cell: (row) => inputCell(row, 'name', 'text', { placeholder: 'Opcional', autocapitalize: 'sentences' }) },
-    { label: 'Observación', cell: (row) => inputCell(row, 'note', 'text', { placeholder: 'Opcional', autocapitalize: 'sentences' }) },
-    {
-      label: '',
-      cell: (row) =>
-        deleteCell(() => {
-          state.pieces[mat()] = state.pieces[mat()].filter((p) => p !== row);
-          save();
-          renderPieces();
-        }),
-    },
+
+  const ctrl = el(
+    'div',
+    { class: 'ctrl' },
+    el('span', { class: 'lbl', text: 'Cant.' }),
+    stepper(p.quantity ?? 1, (v) => {
+      p.quantity = v;
+      save();
+    }, { min: 1 }),
   );
-  return cols;
+  if (m.turn) {
+    const cb = el('input', { type: 'checkbox' });
+    cb.checked = !!(p[m.turn.key] ?? m.turn.default);
+    cb.addEventListener('change', () => {
+      p[m.turn.key] = cb.checked;
+      save();
+    });
+    ctrl.append(el('label', { class: 'chip-toggle' }, cb, m.turn.key === 'rotate' ? 'Girar' : 'Veta'));
+  }
+  ctrl.append(
+    el('button', {
+      type: 'button',
+      class: 'del danger',
+      text: '🗑',
+      'aria-label': 'Quitar medida',
+      onclick: () => {
+        state.pieces[mat()] = state.pieces[mat()].filter((x) => x !== p);
+        save();
+        renderPieces();
+      },
+    }),
+  );
+
+  return el(
+    'div',
+    { class: 'piece', 'data-id': p.id },
+    el('span', { class: 'letter', text: letter(i) }),
+    el('div', { class: 'piece-body' }, dims, ctrl, el('div', { class: 'texts' }, text('name', 'Nombre (opcional)'), text('note', 'Observación'))),
+  );
 }
 
 function renderPieces() {
-  const hasStock = combos().length > 0;
-  $('#add-piece').disabled = !hasStock;
-  $('#run').disabled = !hasStock;
-  const table = $('#pieces-body').closest('table');
-  if (!hasStock) {
-    $('#pieces-head').replaceChildren();
-    $('#pieces-body').replaceChildren(el('tr', {}, el('td', { colspan: 8, class: 'hint', text: `Primero cargá el stock de ${M().name.toLowerCase()} en "1. Stock".` })));
-    return;
-  }
-  const built = buildTable(pieceColumns(), state.pieces[mat()], (row) => ({ 'data-id': row.id }));
-  table.replaceChildren(...built.childNodes);
-  table.querySelector('thead').id = 'pieces-head';
-  table.querySelector('tbody').id = 'pieces-body';
+  $('#piece-list').replaceChildren(...state.pieces[mat()].map(pieceCard));
 }
 
-function addPiece(focus = true) {
+function newPiece() {
   const m = M();
   const list = state.pieces[mat()];
-  const prev = list.at(-1) ?? combos()[0]?.row ?? {};
-  const piece = { id: uid(), quantity: 1, name: '', note: '' };
-  for (const a of m.attrs) piece[a.key] = prev[a.key] ?? '';
-  for (const d of m.dims) piece[d.key] = '';
-  if (m.turn) piece[m.turn.key] = list.at(-1)?.[m.turn.key] ?? m.turn.default;
-  if (m.oneD) piece.angle = list.at(-1)?.angle ?? '90/90';
-  list.push(piece);
+  const prev = list.at(-1);
+  const p = { id: uid(), quantity: 1, name: '', note: '' };
+  for (const d of m.dims) p[d.key] = '';
+  if (m.turn) p[m.turn.key] = prev?.[m.turn.key] ?? m.turn.default;
+  if (m.oneD) p.angle = prev?.angle ?? '90/90';
+  list.push(p);
   save();
-  renderPieces();
-  if (focus) document.querySelector(`#pieces-body tr[data-id="${piece.id}"] input[type="number"]`)?.focus();
+  return p;
 }
 
-$('#add-piece').addEventListener('click', () => addPiece());
+$('#add-piece').addEventListener('click', () => {
+  const p = newPiece();
+  renderPieces();
+  document.querySelector(`.piece[data-id="${p.id}"] input`)?.focus();
+});
+
+$('#clear-pieces').addEventListener('click', (e) =>
+  confirmTap(e.currentTarget, '¿Borrar todo? Tocá de nuevo', () => {
+    state.pieces[mat()] = [];
+    newPiece();
+    renderPieces();
+    $('#results').replaceChildren();
+  }),
+);
+
 $('#run').addEventListener('click', run);
 
 // ---------- Resultados ----------
 
 const MODE_INFO = {
-  waste: { title: () => 'Menos desperdicio', text: 'Lo que sobra y sirve vuelve al stock; lo que se tira es lo mínimo.' },
-  remnants: { title: () => 'Sobrantes primero', text: 'Gasta primero los sobrantes que ya tenés guardados.' },
-  fewer: { title: (m) => `Menos ${m.units}`, text: 'Pone la mayor cantidad de piezas en cada una.' },
+  waste: { title: () => 'Menos desperdicio', text: 'Lo que se tira es lo mínimo.' },
+  remnants: { title: () => 'Sobrantes primero', text: 'Gasta primero sobras y retazos.' },
+  fewer: { title: (m) => `Menos ${m.units}`, text: 'Más piezas en cada una.' },
 };
 
 let lastRun = null;
 
 function run() {
-  const input = toOptimizer(mat(), stockOf(), state.pieces[mat()], state.settings[mat()], state.cutLot[mat()]);
+  const m = mat();
+  const type = cutTypes().find((t) => t.key === state.cutType[m]);
+  if (!type) return;
+  // Todas las piezas de la lista son del tipo elegido.
+  const pieces = state.pieces[m].map((p) => {
+    const q = { ...p };
+    for (const a of M().attrs) q[a.key] = type.row[a.key];
+    return q;
+  });
+  const input = toOptimizer(m, stockOf(), pieces, state.settings[m], state.cutLot[m]);
   if (!input.pieces.length) {
-    $('#results').replaceChildren(el('section', { class: 'card' }, el('p', { class: 'warn', text: 'Completá al menos una pieza con material, medidas y cantidad.' })));
+    $('#results').replaceChildren(el('div', { class: 'card' }, el('p', { class: 'warn', text: 'Completá al menos una medida.' })));
     return;
   }
-  const pieces = new Map(state.pieces[mat()].map((p) => [p.id, { ...p }]));
-  lastRun = { material: mat(), lotId: state.cutLot[mat()], pieces, input, options: optimizeOptions(input), selected: 0 };
+  lastRun = {
+    material: m,
+    lotId: state.cutLot[m],
+    typeLabel: type.label,
+    pieces: new Map(pieces.map((p) => [p.id, p])),
+    input,
+    options: optimizeOptions(input),
+    selected: 0,
+  };
   renderResults();
   $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -509,73 +768,98 @@ function optionTitle(opt) {
   return opt.modes.map((mode) => MODE_INFO[mode].title(MATERIALS[lastRun.material])).join(' · ');
 }
 
-function lotName(id) {
-  if (id === 'all') return 'Todos los lotes';
-  return lotsOf(lastRun?.material ?? mat()).find((l) => l.id === id)?.name ?? '–';
-}
-
-function pieceLabel(p, m) {
+function pieceText(p, m) {
   const piece = lastRun.pieces.get(p.pieceId);
-  const size = sizeText(m, p.w, p.h);
-  const name = String(piece?.name ?? '').trim();
-  return `${name ? `${name} ` : ''}${size}${p.rotated ? ' ↻' : ''}`;
+  return { size: sizeText(m, p.w, p.h), name: String(piece?.name ?? '').trim(), rotated: p.rotated };
 }
 
 function sheetTitle(s, i, m) {
-  const def = MATERIALS[m];
-  const origin = s.fromJob ? 'sobrante de este mismo corte' : s.isRemnant ? 'sobrante del stock' : `${def.unit} entera`;
-  const lot = lastRun.lotId === 'all' && !s.fromJob ? ` · lote ${lotName(s.source.lotId)}` : '';
-  return `#${i + 1} · ${labelOf(m, s.source)} · ${sizeText(m, s.width, s.height)} (${origin}${lot})`;
+  const origin = s.fromJob ? 'sobra de este corte' : kindLabel(m, kindOf(s.source)).toLowerCase();
+  const lot = lastRun.lotId === 'all' && !s.fromJob ? ` · lote ${lotName(s.source.lotId, m)}` : '';
+  return `#${i + 1} · ${cap(origin)} ${sizeText(m, s.width, s.height)}${lot}`;
 }
 
 function sheetMeta(s, m) {
-  return `${plural(s.placements.length, 'pieza', 'piezas')} · aprovechado ${pct(s.placedArea, s.sheetArea)} · sobrante útil ${amountText(m, s.remnantArea)} · desperdicio ${amountText(m, s.wasteArea)}`;
+  return `${plural(s.placements.length, 'pieza', 'piezas')} · aprovechado ${pct(s.placedArea, s.sheetArea)} · sobra útil ${amountText(m, s.remnantArea)} · desperdicio ${amountText(m, s.wasteArea)}`;
 }
 
-function svgEl(tag, attrs) {
+function svgEl(tag, attrs, text) {
   const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
   return e;
 }
 
-function drawSheet(s, m) {
+/** Texto centrado en un rectángulo, achicado para que entre; si queda ilegible no se dibuja. */
+function fitLabel(svg, x, y, w, h, lines, maxFont, color) {
+  const longest = Math.max(...lines.map((l) => l.length));
+  const size = Math.min(maxFont, (w * 0.9) / (longest * 0.6), (h * 0.85) / (lines.length * 1.2));
+  if (size < maxFont * 0.32) return;
+  lines.forEach((line, i) => {
+    const dy = (i - (lines.length - 1) / 2) * size * 1.15;
+    svg.append(svgEl('text', { x: x + w / 2, y: y + h / 2 + dy, 'font-size': size, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color }, line));
+  });
+}
+
+function dimension(svg, x1, y1, x2, y2, label, font, vertical) {
+  const stroke = font / 9;
+  const c = '#a3a3aa';
+  svg.append(svgEl('line', { x1, y1, x2, y2, stroke: c, 'stroke-width': stroke }));
+  const t = font * 0.35;
+  if (vertical) {
+    svg.append(svgEl('line', { x1: x1 - t, y1, x2: x1 + t, y2: y1, stroke: c, 'stroke-width': stroke }));
+    svg.append(svgEl('line', { x1: x2 - t, y1: y2, x2: x2 + t, y2, stroke: c, 'stroke-width': stroke }));
+    const cx = x1 - font * 0.6;
+    const cy = (y1 + y2) / 2;
+    svg.append(svgEl('text', { x: cx, y: cy, 'font-size': font, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#f0f0f1', transform: `rotate(-90 ${cx} ${cy})` }, label));
+  } else {
+    svg.append(svgEl('line', { x1, y1: y1 - t, x2: x1, y2: y1 + t, stroke: c, 'stroke-width': stroke }));
+    svg.append(svgEl('line', { x1: x2, y1: y2 - t, x2, y2: y2 + t, stroke: c, 'stroke-width': stroke }));
+    svg.append(svgEl('text', { x: (x1 + x2) / 2, y: y1 - font * 0.6, 'font-size': font, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#f0f0f1' }, label));
+  }
+}
+
+function drawPlan(s, m, pieceInfo) {
   const oneD = MATERIALS[m].oneD;
-  const H = oneD ? s.width * 0.075 : s.height;
-  const svg = svgEl('svg', { viewBox: `0 0 ${s.width} ${H}`, role: 'img', 'aria-label': 'Plan de corte' });
-  const big = Math.max(s.width, H);
-  const stroke = oneD ? H / 30 : big / 400;
-  const font = oneD ? H * 0.42 : big / 40;
-  svg.append(svgEl('rect', { x: 0, y: 0, width: s.width, height: H, fill: 'var(--waste)', stroke: 'var(--waste-stroke)', 'stroke-width': stroke }));
+  const W = s.width;
+  const H = oneD ? W * 0.07 : s.height;
+  const big = Math.max(W, H);
+  const font = oneD ? H * 0.55 : big * 0.05;
+  const margin = font * 2;
+  const svg = svgEl('svg', {
+    viewBox: oneD ? `${-W * 0.01} ${-margin} ${W * 1.02} ${H + margin + font * 0.3}` : `${-margin} ${-margin} ${W + margin * 1.15} ${H + margin * 1.15}`,
+    role: 'img',
+    'aria-label': 'Plan de corte',
+    preserveAspectRatio: 'xMidYMid meet',
+  });
+  const stroke = oneD ? H / 25 : big / 350;
+  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'var(--waste)', stroke: 'var(--waste-stroke)', 'stroke-width': stroke }));
+
+  // Medidas de la hoja o barra entera.
+  dimension(svg, 0, -margin * 0.45, W, -margin * 0.45, `${Math.round(W)}`, font * 0.9, false);
+  if (!oneD) dimension(svg, -margin * 0.45, 0, -margin * 0.45, H, `${Math.round(H)}`, font * 0.9, true);
+
   const Y = (v) => (oneD ? 0 : v);
   const HH = (v) => (oneD ? H : v);
-
-  const label = (x, y, w, h, text) => {
-    // Achica el texto para que entre; si queda ilegible, no se dibuja.
-    const size = Math.min(font, h / 2.2, (w * 0.92) / (text.length * 0.58));
-    if (size < font * 0.3) return;
-    const t = svgEl('text', { x: x + w / 2, y: y + h / 2, 'font-size': size, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
-    t.textContent = text;
-    svg.append(t);
-  };
-
   for (const r of s.remnants) {
     svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: 'var(--remnant)', stroke: 'var(--remnant-stroke)', 'stroke-width': stroke, 'stroke-dasharray': `${stroke * 4} ${stroke * 3}` }));
-    label(r.x, Y(r.y), r.w, HH(r.h), `${r.consumed ? 'se usa' : 'sobrante'} ${sizeText(m, r.w, r.h)}`);
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`sobra ${sizeText(m, r.w, r.h)}`] : [r.consumed ? 'se usa' : 'sobra', sizeText(m, r.w, r.h)], font * 0.8, '#bff0bb');
   }
   for (const p of s.placements) {
-    const angle = oneD ? lastRun.pieces.get(p.pieceId)?.angle : null;
+    const info = pieceInfo(p);
     const attrs = { fill: 'var(--piece)', stroke: 'var(--piece-stroke)', 'stroke-width': stroke };
-    if (angle && angle !== '90/90') {
+    if (oneD && info.angle && info.angle !== '90/90') {
       const d = Math.min(H * 0.8, p.w / 4);
-      const l = d;
-      const r = angle === '45/45' ? d : 0;
-      svg.append(svgEl('polygon', { ...attrs, points: `${p.x},0 ${p.x + p.w},0 ${p.x + p.w - r},${H} ${p.x + l},${H}` }));
+      const r = info.angle === '45/45' ? d : 0;
+      svg.append(svgEl('polygon', { ...attrs, points: `${p.x},0 ${p.x + p.w},0 ${p.x + p.w - r},${H} ${p.x + d},${H}` }));
     } else {
       svg.append(svgEl('rect', { ...attrs, x: p.x, y: Y(p.y), width: p.w, height: HH(p.h) }));
     }
-    label(p.x, Y(p.y), p.w, HH(p.h), pieceLabel(p, m));
+    const size = `${info.size}${info.rotated ? ' ↻' : ''}`;
+    const lines = oneD ? [info.name ? `${info.name} ${size}` : size] : info.name ? [info.name, size] : [size];
+    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font, '#ffffff');
   }
-  return svg;
+  return el('div', { class: `plan-box${oneD ? ' bar' : ''}` }, svg);
 }
 
 function unplacedText(res, m) {
@@ -583,27 +867,22 @@ function unplacedText(res, m) {
   const counts = new Map();
   for (const u of res.unplaced) {
     const piece = lastRun.pieces.get(u.pieceId);
-    const reason = u.reason === 'no-stock' ? 'no hay stock de ese material en el lote elegido' : `no entra en ninguna ${def.unit} disponible`;
+    const reason = u.reason === 'no-stock' ? 'no hay stock en el lote elegido' : `no entra en ninguna ${def.unit} disponible`;
     const name = String(piece?.name ?? '').trim();
-    const k = `${name ? `${name} ` : ''}${sizeText(m, u.w, u.h)} (${labelOf(m, piece ?? {})}): ${reason}`;
+    const k = `${name ? `${name} ` : ''}${sizeText(m, u.w, u.h)}: ${reason}`;
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   return [...counts].map(([k, n]) => `${n} × ${k}`).join(' · ');
 }
 
 function renderResults() {
-  const out = $('#results');
   const { options, material: m } = lastRun;
   const def = MATERIALS[m];
-  const card = el('section', { class: 'card' });
+  const card = el('div', { class: 'card' });
   card.append(
-    el('h2', { text: options.length > 1 ? 'Opciones de corte' : 'Plan de corte' }),
-    el('p', {
-      class: 'hint',
-      text: options.length > 1 ? 'Compará y tocá la que más te convenga. Después confirmala para actualizar el stock.' : 'Todas las formas de calcular dan el mismo corte.',
-    }),
+    el('h2', { class: 'title', text: options.length > 1 ? 'Opciones de corte' : 'Plan de corte' }),
+    el('p', { class: 'hint small', text: options.length > 1 ? 'Tocá la que más te convenga y confirmala.' : 'Todas las formas de calcular dan el mismo corte.' }),
   );
-
   if (options.length > 1) {
     card.append(
       el(
@@ -614,12 +893,11 @@ function renderResults() {
           return el(
             'button',
             { type: 'button', class: 'option', 'aria-pressed': String(i === lastRun.selected), onclick: () => ((lastRun.selected = i), renderResults()) },
-            el('span', { class: 'o-title' }, optionTitle(opt), opt.modes.includes('waste') ? el('span', { class: 'badge', text: 'Recomendada' }) : null),
-            el('span', { class: 'o-waste', text: `Desperdicio ${amountText(m, t.wasteArea)}` }),
-            el('span', { class: 'o-line', text: `${pct(t.wasteArea, t.usedArea)} de lo usado · ${opt.modes.map((x) => MODE_INFO[x].text).join(' ')}` }),
-            el('span', { class: 'o-line', text: `Usa ${plural(t.fullUsed, `${def.unit} entera`, `${def.units} enteras`)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}` }),
-            el('span', { class: 'o-line', text: `Vuelven al stock ${plural(t.remnantCount, 'sobrante', 'sobrantes')} (${amountText(m, t.remnantArea)})` }),
-            opt.result.unplaced.length ? el('span', { class: 'o-line warn', text: `${plural(opt.result.unplaced.length, 'pieza', 'piezas')} sin lugar` }) : null,
+            el('span', { class: 'o-title' }, optionTitle(opt), opt.modes.includes('waste') ? el('span', { class: 'badge', text: '★' }) : null),
+            el('span', { class: 'o-waste', text: amountText(m, t.wasteArea) }),
+            el('span', { class: 'o-line', text: `desperdicio · ${pct(t.wasteArea, t.usedArea)}` }),
+            el('span', { class: 'o-line', text: `${t.fullUsed} ${t.fullUsed === 1 ? def.unit : def.units} · ${t.remnantsUsed} sobr. · vuelven ${t.remnantCount}` }),
+            opt.result.unplaced.length ? el('span', { class: 'o-line warn', text: `${opt.result.unplaced.length} sin lugar` }) : null,
           );
         }),
       ),
@@ -630,61 +908,122 @@ function renderResults() {
   const res = opt.result;
   const t = res.totals;
   const placed = res.sheets.reduce((a, s) => a + s.placements.length, 0);
+  const stat = (k, v) => el('span', {}, el('b', { text: v }), ` ${k}`);
   card.append(
-    el('h2', { style: 'margin-top:16px', text: `Detalle: ${optionTitle(opt)}` }),
     el(
       'div',
-      { class: 'summary' },
-      stat('Piezas cortadas', String(placed)),
-      stat(`${cap(def.units)} del stock`, `${t.fullUsed} enteras · ${t.remnantsUsed} sobr.`),
-      stat('Sobrantes que vuelven', `${t.remnantCount} · ${amountText(m, t.remnantArea)}`),
-      stat('Desperdicio real', `${amountText(m, t.wasteArea)} · ${pct(t.wasteArea, t.usedArea)}`),
+      { class: 'stats' },
+      stat(placed === 1 ? 'pieza' : 'piezas', String(placed)),
+      stat(t.fullUsed === 1 ? def.unit : def.units, String(t.fullUsed)),
+      stat('sobr. usados', String(t.remnantsUsed)),
+      stat('vuelven al stock', `${t.remnantCount} (${amountText(m, t.remnantArea)})`),
+      stat('desperdicio', `${amountText(m, t.wasteArea)} · ${pct(t.wasteArea, t.usedArea)}`),
     ),
   );
   if (res.unplaced.length) card.append(el('p', { class: 'warn', text: `Sin colocar: ${unplacedText(res, m)}` }));
 
-  const actions = el('div', { class: 'row' });
   if (res.sheets.length) {
+    const actions = el('div', { class: 'res-actions' });
     actions.append(
-      el('button', { type: 'button', class: 'primary', text: 'Confirmar este corte', title: 'Descuenta lo usado y guarda los sobrantes útiles en el stock', onclick: () => confirmCut(res, actions) }),
-      el('button', { type: 'button', text: 'Compartir PDF', onclick: (e) => sharePdf(opt, e.currentTarget) }),
+      el('button', { type: 'button', class: 'primary', text: 'Confirmar este corte', onclick: () => confirmCut(opt, actions) }),
+      el('button', { type: 'button', text: 'PDF', onclick: (e) => sharePlan(buildPlan(opt), e.currentTarget) }),
     );
+    card.append(actions);
   }
-  card.append(actions);
-
-  card.append(
-    el('div', { class: 'legend' }, el('span', { class: 'l-piece', text: 'Pieza' }), el('span', { class: 'l-remnant', text: 'Sobrante útil' }), el('span', { class: 'l-waste', text: 'Desperdicio' })),
-  );
+  card.append(el('div', { class: 'legend' }, el('span', { class: 'l-piece', text: 'Pieza' }), el('span', { class: 'l-remnant', text: 'Sobra útil' }), el('span', { class: 'l-waste', text: 'Desperdicio' })));
   res.sheets.forEach((s, i) => {
-    card.append(el('div', { class: 'sheet' }, el('h3', { text: sheetTitle(s, i, m) }), el('div', { class: 'meta', text: sheetMeta(s, m) }), drawSheet(s, m)));
+    const info = (p) => ({ ...pieceText(p, m), angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null });
+    card.append(el('div', { class: 'sheet' }, el('h3', { text: sheetTitle(s, i, m) }), el('div', { class: 'meta', text: sheetMeta(s, m) }), drawPlan(s, m, info)));
   });
-  out.replaceChildren(card);
+  $('#results').replaceChildren(card);
 }
 
-function confirmCut(res, actions) {
+function confirmCut(opt, actions) {
   const m = lastRun.material;
-  const note = `Sobrante del ${today()}`;
+  const res = opt.result;
+  const note = `Sobra del ${today()}`;
   state.stock[m] = applyCut(state.stock[m], res, uid, (src, w, h) => makeRemnant(m, src, w, h, note));
   // Quedan en la lista sólo las piezas que no entraron.
   const pending = new Map();
   for (const u of res.unplaced) pending.set(u.pieceId, (pending.get(u.pieceId) || 0) + 1);
   state.pieces[m] = state.pieces[m].filter((p) => pending.has(p.id)).map((p) => ({ ...p, quantity: pending.get(p.id) }));
+
+  const plan = buildPlan(opt);
+  state.history.unshift({
+    id: uid(),
+    at: new Date().toISOString(),
+    material: m,
+    typeLabel: lastRun.typeLabel,
+    pieces: res.sheets.reduce((a, s) => a + s.placements.length, 0),
+    waste: amountText(m, res.totals.wasteArea),
+    plan,
+  });
+  state.history = state.history.slice(0, 200);
   save();
-  renderStock();
-  renderCutLot();
   renderPieces();
   const def = MATERIALS[m];
   const t = res.totals;
   actions.replaceChildren(
     el('p', {
       class: 'ok',
-      text: `Stock actualizado: se descontaron ${plural(t.fullUsed, `${def.unit} entera`, `${def.units} enteras`)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}, y se agregaron ${plural(t.remnantCount, 'sobrante', 'sobrantes')} nuevos.`,
+      style: 'grid-column:1/-1;margin:0',
+      text: `Listo. Se descontaron ${plural(t.fullUsed, def.unit, def.units)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}, y se agregaron ${plural(t.remnantCount, 'sobra', 'sobras')} al stock. Quedó guardado en el Historial.`,
     }),
     el('button', { type: 'button', text: 'Ver stock', onclick: () => showTab('stock') }),
+    el('button', { type: 'button', text: 'PDF', onclick: (e) => sharePlan(plan, e.currentTarget) }),
   );
 }
 
 // ---------- PDF ----------
+
+function buildPlan(opt) {
+  const m = lastRun.material;
+  const def = MATERIALS[m];
+  const res = opt.result;
+  const t = res.totals;
+  const turnLabel = def.oneD ? 'Corte' : def.turn ? (def.turn.key === 'rotate' ? 'Girar' : 'Veta') : null;
+  const rows = lastRun.input.pieces.map((ip) => {
+    const p = lastRun.pieces.get(ip.id);
+    const turn = def.oneD ? `${(p.angle ?? '90/90').replace('/', '°/')}°` : def.turn ? ((p[def.turn.key] ?? def.turn.default) ? 'Sí' : 'No') : null;
+    return [p.name || '–', sizeText(m, ip.width, ip.height), String(ip.quantity), ...(turnLabel ? [turn] : []), p.note || ''];
+  });
+  return {
+    title: 'Plan de corte',
+    subtitle: today(),
+    info: [
+      ['Material', `${def.name} · ${lastRun.typeLabel}`],
+      ['Lote', lotName(lastRun.lotId, m)],
+      ['Opción', optionTitle(opt)],
+    ],
+    summary: [
+      ['Piezas cortadas', String(res.sheets.reduce((a, s) => a + s.placements.length, 0))],
+      [`${cap(def.units)} del stock`, `${t.fullUsed} enteras · ${t.remnantsUsed} sobr.`],
+      ['Sobras que vuelven', `${t.remnantCount} · ${amountText(m, t.remnantArea)}`],
+      ['Desperdicio real', `${amountText(m, t.wasteArea)} (${pct(t.wasteArea, t.usedArea)})`],
+    ],
+    warning: res.unplaced.length ? `Sin colocar: ${unplacedText(res, m)}` : '',
+    columns: [
+      { label: 'Nombre', width: 3 },
+      { label: `Medida${def.oneD ? ' ext.' : ''}`, width: 2 },
+      { label: 'Cant.', width: 1 },
+      ...(turnLabel ? [{ label: turnLabel, width: 1.3 }] : []),
+      { label: 'Observación', width: 4 },
+    ],
+    rows,
+    sheets: res.sheets.map((s, i) => ({
+      title: sheetTitle(s, i, m),
+      meta: sheetMeta(s, m),
+      oneD: def.oneD,
+      width: s.width,
+      height: s.height,
+      placements: s.placements.map((p) => {
+        const info = pieceText(p, m);
+        return { x: p.x, y: p.y, w: p.w, h: p.h, label: `${info.name ? `${info.name} ` : ''}${info.size}${info.rotated ? ' (girada)' : ''}`, angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null };
+      }),
+      remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${r.consumed ? 'se usa' : 'sobra'} ${sizeText(m, r.w, r.h)}` })),
+    })),
+  };
+}
 
 async function logoBytes() {
   try {
@@ -692,69 +1031,6 @@ async function logoBytes() {
     return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
   } catch {
     return null;
-  }
-}
-
-async function sharePdf(opt, button) {
-  const m = lastRun.material;
-  const def = MATERIALS[m];
-  const res = opt.result;
-  const t = res.totals;
-  button.disabled = true;
-  try {
-    const turnLabel = def.oneD ? 'Corte' : def.turn?.label;
-    const columns = [
-      { label: 'Nombre', width: 3 },
-      { label: 'Material', width: 3 },
-      { label: `Medida${def.oneD ? ' ext.' : ''}`, width: 2 },
-      { label: 'Cant.', width: 1 },
-      ...(turnLabel ? [{ label: turnLabel, width: 1.3 }] : []),
-      { label: 'Observación', width: 4 },
-    ];
-    const rows = lastRun.input.pieces.map((ip) => {
-      const p = lastRun.pieces.get(ip.id);
-      const turn = def.oneD ? (p.angle ?? '90/90').replace('/', '°/') + '°' : def.turn ? (p[def.turn.key] ?? def.turn.default ? 'Sí' : 'No') : null;
-      return [p.name || '–', labelOf(m, p), sizeText(m, ip.width, ip.height), String(ip.quantity), ...(turnLabel ? [turn] : []), p.note || ''];
-    });
-    const bytes = planPdf({
-      title: 'Plan de corte',
-      subtitle: today(),
-      info: [
-        ['Material', def.name],
-        ['Lote', lotName(lastRun.lotId)],
-        ['Opción', optionTitle(opt)],
-      ],
-      summary: [
-        ['Piezas cortadas', String(res.sheets.reduce((a, s) => a + s.placements.length, 0))],
-        [`${cap(def.units)} del stock`, `${t.fullUsed} enteras · ${t.remnantsUsed} sobr.`],
-        ['Sobrantes que vuelven', `${t.remnantCount} · ${amountText(m, t.remnantArea)}`],
-        ['Desperdicio real', `${amountText(m, t.wasteArea)} (${pct(t.wasteArea, t.usedArea)})`],
-      ],
-      warning: res.unplaced.length ? `Sin colocar: ${unplacedText(res, m)}` : '',
-      columns,
-      rows,
-      sheets: res.sheets.map((s, i) => ({
-        title: sheetTitle(s, i, m),
-        meta: sheetMeta(s, m),
-        oneD: def.oneD,
-        width: s.width,
-        height: s.height,
-        placements: s.placements.map((p) => ({ ...p, label: pieceLabel(p, m), angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null })),
-        remnants: s.remnants.map((r) => ({ ...r, label: `${r.consumed ? 'se usa' : 'sobrante'} ${sizeText(m, r.w, r.h)}` })),
-      })),
-      logo: await logoBytes(),
-    });
-    const filename = `plan-de-corte-${def.name.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.pdf`;
-    const file = new File([bytes], filename, { type: 'application/pdf' });
-    if (androidApp) {
-      androidApp.shareFile(await toBase64(file), filename, 'application/pdf');
-    } else if (navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'Plan de corte' }).catch(() => {});
-    } else {
-      download(file, filename);
-    }
-  } finally {
-    button.disabled = false;
   }
 }
 
@@ -768,6 +1044,20 @@ async function toBase64(blob) {
   return btoa(s);
 }
 
+async function sharePlan(plan, button) {
+  button.disabled = true;
+  try {
+    const bytes = planPdf({ ...plan, logo: await logoBytes() });
+    const filename = `plan-de-corte-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const file = new File([bytes], filename, { type: 'application/pdf' });
+    if (androidApp) androidApp.shareFile(await toBase64(file), filename, 'application/pdf');
+    else if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Plan de corte' }).catch(() => {});
+    else await download(file, filename);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function download(blob, filename) {
   if (androidApp) {
     androidApp.saveFile(await toBase64(blob), filename, blob.type || 'application/octet-stream');
@@ -778,6 +1068,65 @@ async function download(blob, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------- Historial ----------
+
+const openHistory = new Set();
+
+function renderHistory() {
+  const list = state.history.filter((h) => h.material === mat());
+  $('#history-count').textContent = list.length ? plural(list.length, 'corte', 'cortes') : '';
+  const box = $('#history-list');
+  if (!list.length) {
+    box.replaceChildren(el('p', { class: 'hint', text: 'Todavía no confirmaste ningún corte. Cuando confirmes uno, queda guardado acá con su plan.' }));
+    return;
+  }
+  box.replaceChildren(
+    ...list.map((h) => {
+      const d = new Date(h.at);
+      const when = `${d.toLocaleDateString('es-AR')} ${d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+      const open = openHistory.has(h.id);
+      const card = el(
+        'section',
+        { class: 'hist' },
+        el(
+          'button',
+          { type: 'button', class: 'hist-head', 'aria-expanded': String(open), onclick: () => (open ? openHistory.delete(h.id) : openHistory.add(h.id), renderHistory()) },
+          el('span', { class: 'h1' }, el('span', { text: h.typeLabel }), el('span', { text: when })),
+          el('span', { class: 'h2', text: `${plural(h.pieces, 'pieza', 'piezas')} · desperdicio ${h.waste}` }),
+        ),
+      );
+      if (open) {
+        const info = Object.fromEntries(h.plan.info);
+        card.append(
+          el(
+            'div',
+            { class: 'hist-body' },
+            el('p', { class: 'hint small', text: `Lote: ${info.Lote} · ${info['Opción']}` }),
+            el('ul', {}, ...h.plan.rows.map((r) => el('li', { text: `${r[2]} × ${r[1]}${r[0] !== '–' ? ` · ${r[0]}` : ''}${r.at(-1) ? ` · ${r.at(-1)}` : ''}` }))),
+            el(
+              'div',
+              { class: 'row' },
+              el('button', { type: 'button', class: 'primary', text: 'Compartir PDF', onclick: (e) => sharePlan(h.plan, e.currentTarget) }),
+              el('button', {
+                type: 'button',
+                class: 'danger',
+                text: 'Borrar',
+                onclick: (e) =>
+                  confirmTap(e.currentTarget, '¿Seguro?', () => {
+                    state.history = state.history.filter((x) => x !== h);
+                    save();
+                    renderHistory();
+                  }),
+              }),
+            ),
+          ),
+        );
+      }
+      return card;
+    }),
+  );
 }
 
 // ---------- Configuración del material (ruedita) ----------
@@ -795,11 +1144,11 @@ function settingsFields(m) {
       ? { key: 'trim', label: 'Despunte de la punta (mm)', help: 'Lo que se recorta de la punta de la barra para escuadrarla.', step: 1 }
       : { key: 'trim', label: 'Despunte de cada borde (mm)', help: 'Lo que se recorta de los bordes antes de cortar.', step: 1 },
   ];
-  if (oneD) fields.push({ key: 'minLength', label: 'Sobrante útil: largo mínimo (mm)', help: 'Un pedazo más corto que esto se cuenta como desperdicio.', step: 10 });
+  if (oneD) fields.push({ key: 'minLength', label: 'Sobra útil: largo mínimo (mm)', help: 'Un pedazo más corto que esto se cuenta como desperdicio.', step: 10 });
   else
     fields.push(
-      { key: 'minW', label: 'Sobrante útil: lado mínimo (mm)', help: 'Un sobrante más chico que esto se cuenta como desperdicio.', step: 10 },
-      { key: 'minH', label: 'Sobrante útil: otro lado mínimo (mm)', help: 'Se mide en cualquier orientación.', step: 10 },
+      { key: 'minW', label: 'Sobra útil: lado mínimo (mm)', help: 'Un sobrante más chico que esto se cuenta como desperdicio.', step: 10 },
+      { key: 'minH', label: 'Sobra útil: otro lado mínimo (mm)', help: 'Se mide en cualquier orientación.', step: 10 },
     );
   return fields;
 }
@@ -825,7 +1174,7 @@ function renderSettings() {
     s.reuse = reuse.checked;
     save();
   });
-  box.append(el('label', { class: 'field check' }, reuse, 'Usar en el mismo trabajo los sobrantes que van saliendo'));
+  box.append(el('label', { class: 'check-line' }, reuse, 'Usar en el mismo trabajo las sobras que van saliendo'));
 }
 
 $('#gear').addEventListener('click', () => {
@@ -901,7 +1250,7 @@ $('#import').addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (data.app === 'optimiza' && data.data) incoming = normalize(data.data);
-    else if (Array.isArray(data.stock)) incoming = migrateV1(data);
+    else if (Array.isArray(data.stock)) incoming = normalize(migrateV1(data));
     else throw new Error('formato');
   } catch {
     box.replaceChildren(el('p', { class: 'warn', text: 'No se pudo leer el archivo. Tiene que ser una copia descargada desde Optimizá.' }));
@@ -964,49 +1313,29 @@ function showWelcome() {
 function startGuide() {
   const m = M();
   const steps = [
+    { target: '#mat-nav', title: 'Materiales', text: 'Acá cambiás entre los materiales que usás. Cada uno tiene su propio stock y su configuración.' },
     {
-      target: '#mat-nav',
-      title: 'Materiales',
-      text: 'Acá cambiás entre los materiales que usás. Cada uno tiene su propio stock y su propia configuración.',
-    },
-    {
-      target: '.tabs [data-tab="stock"]',
+      target: '.bottom-nav [data-tab="stock"]',
       before: () => showTab('stock'),
-      title: '1. Stock',
-      text: `Acá cargás todo lo que tenés en el taller: ${m.units} enteras y sobrantes. Se guarda solo en el teléfono.`,
+      title: 'Stock',
+      text: `Acá está todo lo que tenés en el taller, agrupado por tipo. Tocás un tipo y ves todas sus medidas con su etiqueta: ${m.unit}, sobra o retazo.`,
     },
+    { target: '#lot-bar', title: 'Lotes', text: 'El stock se puede separar en lotes (por proveedor, obra o lugar). Con ✎ le cambiás el nombre y con ＋ creás otro.' },
+    { target: '#add-item', title: 'Cargar', text: 'Tocás acá, escribís el tipo y la medida y guardás. Si ya tenés esa misma medida del mismo tipo, se suma a la cantidad.' },
     {
-      target: '#lots .lot > summary',
-      title: 'Lotes',
-      text: 'El stock se separa en lotes: por proveedor, por obra o por lugar, como te quede cómodo. Empezás con uno llamado "General"; con el lápiz le cambiás el nombre.',
-    },
-    {
-      target: '#lots .lot .add-row',
-      title: 'Agregar al stock',
-      text: `Con estos botones sumás una ${m.unit} entera o un sobrante. A cada uno le podés poner una nota.`,
-    },
-    { target: '#add-lot', title: 'Nuevo lote', text: 'Si querés separar el stock, creá otro lote acá.' },
-    {
-      target: '.tabs [data-tab="cut"]',
+      target: '.bottom-nav [data-tab="cut"]',
       before: () => showTab('cut'),
-      title: '2. Cortar',
-      text: 'Elegís de qué lote sacar, el material y cargás las piezas con su nombre y una observación si querés.',
+      title: 'Cortar',
+      text: `Elegís ${m.typeLabel.toLowerCase()} y cargás las medidas que necesitás, con nombre y observación si querés.`,
     },
     {
       target: '#run',
       title: 'Opciones de corte',
-      text: 'La app te muestra varias formas de cortar con el desperdicio de cada una. Elegís la que más te conviene, la confirmás y los sobrantes que sirven vuelven solos al stock. También podés sacar el plan en PDF para mandarlo por WhatsApp.',
+      text: 'La app te muestra varias formas de cortar con el desperdicio de cada una y el dibujo con las medidas. Elegís la que te conviene, la confirmás y las sobras útiles vuelven solas al stock.',
     },
-    {
-      target: '#gear',
-      title: 'Configuración',
-      text: 'En la ruedita ponés el grosor del corte, el despunte y desde qué medida un sobrante sirve. Cada material tiene la suya.',
-    },
-    {
-      target: '#menu-btn',
-      title: 'Menú',
-      text: 'Acá elegís qué materiales usás, hacés copias de seguridad y podés volver a ver esta guía.',
-    },
+    { target: '.bottom-nav [data-tab="history"]', title: 'Historial', text: 'Cada corte que confirmás queda guardado acá, con su plan en PDF para volver a mandarlo.' },
+    { target: '#gear', title: 'Configuración', text: 'En la ruedita ponés el grosor del corte, el despunte y desde qué medida una sobra sirve. Cada material tiene la suya.' },
+    { target: '#menu-btn', title: 'Menú', text: 'Acá elegís qué materiales usás, hacés copias de seguridad y podés volver a ver esta guía.' },
   ];
   startTour(steps, () => showTab('stock'));
 }
@@ -1016,11 +1345,8 @@ function startGuide() {
 for (const m of MATERIAL_IDS) if (state.enabled[m] || state.stock[m].length) ensureLot(m);
 save();
 
-if (state.onboarded && enabledList().length) renderAll();
-else {
-  if (enabledList().length) renderAll();
-  showWelcome();
-}
+if (enabledList().length) renderAll();
+if (!state.onboarded || !enabledList().length) showWelcome();
 
 // Instalable y usable sin conexión cuando se sirve como página web.
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

@@ -18,65 +18,110 @@
 <body>
   <header class="top">
     <div class="top-in">
-      <img class="mark" src="icons/logo-mark.png" alt="" width="76" height="57">
-      <div class="brand">
-        <div class="name">OPTIMIZÁ</div>
-        <div class="tag">Optimización de cortes</div>
-      </div>
+      <img class="mark" src="icons/logo-mark.png" alt="" width="64" height="48">
+      <div class="brand">OPTIMIZÁ</div>
+      <button type="button" id="gear" class="icon-btn" aria-label="Configuración del material">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke-width="3.4" stroke-dasharray="3.2 3.24" /><circle cx="12" cy="12" r="5.6" stroke-width="2.2" /><circle cx="12" cy="12" r="2" stroke-width="2" /></svg>
+      </button>
       <button type="button" id="menu-btn" class="icon-btn" aria-label="Menú">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
       </button>
     </div>
+    <nav id="mat-nav" class="mat-nav" aria-label="Material"></nav>
   </header>
 
-  <div class="bar">
-    <nav id="mat-nav" class="mat-nav" aria-label="Material"></nav>
-    <div class="subnav">
-      <nav class="tabs" aria-label="Sección">
-        <button type="button" data-tab="stock">1. Stock</button>
-        <button type="button" data-tab="cut">2. Cortar</button>
-      </nav>
-      <button type="button" id="gear" class="icon-btn" aria-label="Configuración del material">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke-width="3.4" stroke-dasharray="3.2 3.24" /><circle cx="12" cy="12" r="5.6" stroke-width="2.2" /><circle cx="12" cy="12" r="2" stroke-width="2" /></svg>
-      </button>
-    </div>
-  </div>
-
   <main>
-    <div id="tab-stock" class="tab">
-      <section class="card">
-        <h2 id="stock-title"></h2>
-        <p id="stock-hint" class="hint"></p>
-        <div id="stock-summary" class="summary"></div>
-      </section>
-      <div id="lots"></div>
-      <button type="button" id="add-lot" class="wide">+ Nuevo lote</button>
-    </div>
-
-    <div id="tab-cut" class="tab">
-      <section class="card">
-        <h2>¿Qué necesitás cortar?</h2>
-        <label class="field lot-pick">Usar stock del lote <select id="cut-lot"></select></label>
-        <p id="cut-hint" class="hint"></p>
-        <table>
-          <thead id="pieces-head"></thead>
-          <tbody id="pieces-body"></tbody>
-        </table>
-        <div class="row">
-          <button type="button" id="add-piece">+ Agregar pieza</button>
-          <button type="button" id="run" class="primary">Ver opciones de corte</button>
+    <!-- ---------- Cortar ---------- -->
+    <section id="view-cut" class="view">
+      <div class="card">
+        <h1 class="title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M8.1 8.1 20 20M8.1 15.9 20 4" /></svg> Necesito cortar</h1>
+        <label class="field" id="cut-lot-field">Del stock <select id="cut-lot"></select></label>
+        <label class="field"><span id="cut-type-label">Tipo</span> <select id="cut-type"></select></label>
+        <p id="cut-empty" class="hint" hidden></p>
+        <div id="cut-form">
+          <div class="list-head">
+            <span id="pieces-title">Medidas a cortar (mm)</span>
+            <button type="button" id="clear-pieces" class="link danger">Borrar lista</button>
+          </div>
+          <p id="cut-hint" class="hint small"></p>
+          <div id="piece-list"></div>
+          <button type="button" id="add-piece" class="dashed">+ Agregar medida</button>
+          <button type="button" id="run" class="primary big">Ver opciones de corte</button>
         </div>
-      </section>
-      <section id="results"></section>
-    </div>
+      </div>
+      <div id="results"></div>
+    </section>
+
+    <!-- ---------- Stock ---------- -->
+    <section id="view-stock" class="view">
+      <div class="view-head">
+        <h1 class="title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /></svg> Stock</h1>
+        <span id="stock-count" class="count"></span>
+      </div>
+      <div id="lot-bar" class="lot-bar">
+        <select id="stock-lot" aria-label="Lote"></select>
+        <button type="button" id="lot-edit" class="icon-btn small" aria-label="Cambiar nombre o borrar el lote">✎</button>
+        <button type="button" id="lot-add" class="icon-btn small" aria-label="Nuevo lote">＋</button>
+      </div>
+      <button type="button" id="add-item" class="primary big">+ Agregar</button>
+      <input type="search" id="stock-search" class="search" placeholder="Buscar tipo, medida o nota">
+      <div id="type-list"></div>
+    </section>
+
+    <!-- ---------- Historial ---------- -->
+    <section id="view-history" class="view">
+      <div class="view-head">
+        <h1 class="title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg> Historial</h1>
+        <span id="history-count" class="count"></span>
+      </div>
+      <div id="history-list"></div>
+    </section>
   </main>
+
+  <nav class="bottom-nav" aria-label="Secciones">
+    <button type="button" data-tab="cut"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M8.1 8.1 20 20M8.1 15.9 20 4" /></svg><span>Cortar</span></button>
+    <button type="button" data-tab="stock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /></svg><span>Stock</span></button>
+    <button type="button" data-tab="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><span>Historial</span></button>
+  </nav>
+
+  <!-- Cargar o editar un ítem del stock -->
+  <dialog id="item-dlg" class="sheet-dlg">
+    <form method="dialog" id="item-form" novalidate>
+      <h2 id="item-title"></h2>
+      <div id="item-fields" class="form-grid"></div>
+      <p id="item-error" class="warn" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" id="item-delete" class="danger">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" id="item-cancel">Cancelar</button>
+        <button type="submit" id="item-save" class="primary">Guardar</button>
+      </div>
+      <button type="button" id="item-save-more" class="link">Guardar y cargar otro</button>
+    </form>
+  </dialog>
+
+  <!-- Nombre del lote -->
+  <dialog id="lot-dlg" class="sheet-dlg">
+    <form method="dialog" id="lot-form">
+      <h2 id="lot-title"></h2>
+      <label class="field">Nombre del lote <input type="text" id="lot-name" autocapitalize="sentences"></label>
+      <div id="lot-delete-box"></div>
+      <div class="dlg-actions">
+        <button type="button" id="lot-delete" class="danger">Borrar lote</button>
+        <span class="spacer"></span>
+        <button type="button" id="lot-cancel">Cancelar</button>
+        <button type="submit" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="settings-dlg" class="sheet-dlg">
     <form method="dialog">
       <h2 id="settings-title"></h2>
       <div id="settings-fields" class="settings"></div>
-      <div class="row end">
+      <div class="dlg-actions">
         <button type="button" id="settings-reset">Valores de fábrica</button>
+        <span class="spacer"></span>
         <button class="primary" value="ok">Listo</button>
       </div>
     </form>
@@ -96,11 +141,9 @@
       </div>
       <div id="import-msg"></div>
       <h3>Ayuda</h3>
-      <div class="row">
-        <button type="button" id="replay-tour">Ver la guía de nuevo</button>
-      </div>
+      <div class="row"><button type="button" id="replay-tour">Ver la guía de nuevo</button></div>
       <p class="hint small">Optimizá · Sistema de optimización de cortes</p>
-      <div class="row end"><button class="primary" value="ok">Cerrar</button></div>
+      <div class="dlg-actions"><span class="spacer"></span><button class="primary" value="ok">Cerrar</button></div>
     </form>
   </dialog>
 
@@ -111,7 +154,7 @@
       <h2>¿Con qué materiales trabajás?</h2>
       <p class="hint">Tildá los que uses. Los demás no van a aparecer. Lo podés cambiar después desde el menú.</p>
       <div id="welcome-materials" class="mat-picks big"></div>
-      <button type="button" id="welcome-start" class="primary wide">Empezar</button>
+      <button type="button" id="welcome-start" class="primary big">Empezar</button>
     </div>
   </div>
 

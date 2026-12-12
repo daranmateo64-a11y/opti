@@ -22,7 +22,7 @@ export function applyCut(stock, result, newId, makeRemnant) {
       continue;
     }
     const quantity = Math.max(0, Number(row.quantity) - n);
-    if (quantity === 0 && row.isRemnant) continue;
+    if (quantity === 0 && (row.kind ? row.kind !== 'full' : row.isRemnant)) continue;
     next.push({ ...row, quantity });
   }
 

@@ -17,6 +17,9 @@ export function defaultState() {
     enabled: perMaterial(() => false),
     material: 'glass',
     tab: 'stock',
+    history: [],
+    cutType: perMaterial(() => ''),
+    viewLot: perMaterial(() => ''),
     settings: perMaterial((m) => ({ ...MATERIALS[m].defaults })),
     lots: perMaterial(() => []),
     stock: perMaterial(() => []),
@@ -29,7 +32,16 @@ export function defaultState() {
 export function normalize(saved) {
   const d = defaultState();
   const s = { ...d, ...saved };
-  for (const k of ['enabled', 'lots', 'stock', 'pieces', 'cutLot']) s[k] = { ...d[k], ...saved[k] };
+  for (const k of ['enabled', 'lots', 'stock', 'pieces', 'cutLot', 'cutType', 'viewLot']) s[k] = { ...d[k], ...saved[k] };
+  if (!Array.isArray(s.history)) s.history = [];
+  if (!['cut', 'stock', 'history'].includes(s.tab)) s.tab = 'stock';
+  // Etiqueta de cada ítem (versiones anteriores sólo distinguían entera o sobrante).
+  for (const m of MATERIAL_IDS) {
+    for (const r of s.stock[m]) {
+      if (!['full', 'sobra', 'retazo'].includes(r.kind)) r.kind = r.isRemnant ? 'sobra' : 'full';
+      r.isRemnant = r.kind !== 'full';
+    }
+  }
   s.settings = perMaterial((m) => ({ ...d.settings[m], ...saved.settings?.[m] }));
   return s;
 }
@@ -63,6 +75,7 @@ export function migrateV1(old) {
     height: r.height,
     quantity: r.quantity ?? '',
     isRemnant: !!r.isRemnant,
+    kind: r.isRemnant ? 'retazo' : 'full',
     note: '',
   }));
   const os = old?.settings ?? {};

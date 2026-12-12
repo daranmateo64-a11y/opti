@@ -24,22 +24,21 @@ Al empezar se eligen los materiales que se usan; los demás no aparecen. Se camb
 
 ## Cómo se usa
 
-1. **Stock**: dentro de cada material el stock se separa en **lotes** (por proveedor, obra, lugar…). En cada lote se
-   agregan enteras (plancha, barra u hoja) o sobrantes, con cantidad (vacío = sin límite) y una nota.
-2. **Cortar**: se elige el lote (si hay uno solo aparece directo), el material y se cargan las piezas con nombre y
-   observación. *Ver opciones de corte* muestra hasta tres opciones:
-   - **Menos desperdicio** (recomendada).
-   - **Sobrantes primero**: gasta primero los sobrantes guardados.
-   - **Menos planchas/barras/hojas**: pone la mayor cantidad de piezas en cada una.
-   Si dos criterios dan el mismo corte, se muestran como una sola opción.
-3. **Confirmar este corte** descuenta lo usado y agrega los sobrantes útiles al mismo lote.
-   **Compartir PDF** arma el plan de corte para mandarlo (por ejemplo por WhatsApp) o imprimirlo.
+Abajo hay tres secciones: **Cortar**, **Stock** e **Historial**. Arriba, el material (si se usa más de uno), la ruedita
+de configuración y el menú.
 
-La **ruedita** de cada material configura grosor del corte, despunte, tamaño mínimo de sobrante útil y si se reutilizan
-en el mismo trabajo los sobrantes que van saliendo.
-
-En aluminio el largo es siempre el **exterior** (punta a punta). El cálculo no descuenta el ahorro de encastrar cortes
-a 45° entre piezas vecinas, así que el sobrante real puede ser un poco mayor que el calculado.
+1. **Stock**: se elige el lote y se toca *+ Agregar*: tipo, medida, etiqueta (**Hoja/Barra**, **Sobra** o **Retazo**),
+   cantidad (o *sin límite*) y nota. Si ya existe la misma medida del mismo tipo, con la misma etiqueta y nota, se suma
+   a la cantidad. El stock se ve agrupado por tipo: se toca un tipo y se abren todas sus medidas, con − / + para la
+   cantidad y tocando la medida se edita. Hay buscador por tipo, medida o nota.
+2. **Cortar**: se elige el lote (si hay uno solo aparece directo), el tipo, y se cargan las medidas (A, B, C…) con
+   cantidad, nombre y observación. *Ver opciones de corte* muestra hasta tres opciones:
+   - **Menos desperdicio** (★ recomendada).
+   - **Sobrantes primero**: gasta primero sobras y retazos.
+   - **Menos hojas/barras**: pone la mayor cantidad de piezas en cada una.
+   Cada opción tiene su dibujo dentro de un recuadro fijo, con las medidas de la hoja y de cada pieza y sobra.
+3. **Confirmar este corte** descuenta lo usado, agrega las sobras útiles al mismo lote y guarda el corte en el
+   **Historial**, desde donde se puede volver a mandar el **PDF**.
 
 ## Datos
 

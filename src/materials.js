@@ -7,8 +7,10 @@ export const MATERIALS = {
     id: 'glass',
     name: 'Vidrio',
     oneD: false,
-    unit: 'plancha',
-    units: 'planchas',
+    unit: 'hoja',
+    units: 'hojas',
+    item: 'vidrio',
+    typeLabel: 'Tipo de vidrio',
     attrs: [{ key: 'type', label: 'Tipo' }],
     dims: [
       { key: 'width', label: 'Ancho' },
@@ -24,6 +26,8 @@ export const MATERIALS = {
     oneD: true,
     unit: 'barra',
     units: 'barras',
+    item: 'perfil',
+    typeLabel: 'Perfil',
     attrs: [
       { key: 'type', label: 'Línea / tipo' },
       { key: 'color', label: 'Color' },
@@ -37,6 +41,8 @@ export const MATERIALS = {
     oneD: false,
     unit: 'hoja',
     units: 'hojas',
+    item: 'melamina',
+    typeLabel: 'Melamina',
     attrs: [
       { key: 'color', label: 'Color' },
       { key: 'thickness', label: 'Espesor (mm)', number: true },
@@ -52,6 +58,20 @@ export const MATERIALS = {
 };
 
 export const CUT_ANGLES = ['90/90', '45/45', '45/90'];
+
+/** Etiqueta de cada ítem del stock: entera (hoja o barra), sobra o retazo. Sobra y retazo son sobrantes. */
+export const KINDS = ['full', 'sobra', 'retazo'];
+
+export function kindLabel(mat, kind) {
+  if (kind === 'sobra') return 'Sobra';
+  if (kind === 'retazo') return 'Retazo';
+  return MATERIALS[mat].unit.charAt(0).toUpperCase() + MATERIALS[mat].unit.slice(1);
+}
+
+export function kindOf(row) {
+  if (KINDS.includes(row.kind)) return row.kind;
+  return row.isRemnant ? 'sobra' : 'full';
+}
 
 // Sin distinguir mayúsculas, tildes ni espacios repetidos: "Módena " y "modena" son lo mismo.
 const norm = (v) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -122,7 +142,7 @@ export function toOptimizer(mat, stockRows, pieces, settings, lotId = 'all') {
       .filter((r) => (lotId === 'all' || r.lotId === lotId) && isComplete(mat, r))
       .map((r) => {
         const { w, h } = sizeOf(mat, r);
-        return { ...r, key: keyOf(mat, r), width: w, height: h, quantity: r.quantity === '' ? null : r.quantity };
+        return { ...r, key: keyOf(mat, r), width: w, height: h, isRemnant: kindOf(r) !== 'full', quantity: r.quantity === '' ? null : r.quantity };
       }),
     pieces: pieces
       .filter((p) => isComplete(mat, p) && num(p.quantity) > 0)
@@ -135,7 +155,7 @@ export function toOptimizer(mat, stockRows, pieces, settings, lotId = 'all') {
 
 /** Fila de stock nueva para un sobrante útil que sale de `source`. */
 export function makeRemnant(mat, source, w, h, note = '') {
-  const row = { lotId: source.lotId, isRemnant: true, quantity: 1, note };
+  const row = { lotId: source.lotId, kind: 'sobra', isRemnant: true, quantity: 1, note };
   for (const a of MATERIALS[mat].attrs) row[a.key] = source[a.key];
   // Redondeo hacia abajo: mejor anotar el sobrante un poco más chico que más grande.
   return withSize(mat, row, Math.floor(w), Math.floor(h));
