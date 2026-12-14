@@ -868,7 +868,10 @@ const optionTitle = (opt) => `Opción ${lastRun.options.indexOf(opt) + 1}`;
 function pieceText(p, m) {
   const piece = lastRun.pieces.get(p.pieceId);
   const name = String(piece?.name ?? '').trim();
-  return { size: sizeText(m, p.w, p.h), name, tag: name || lastRun.letters.get(p.pieceId) || '', rotated: p.rotated };
+  // La medida tal como se cargó (aunque en la hoja vaya girada), así se reconoce la pieza.
+  const def = MATERIALS[m];
+  const size = piece && !def.oneD ? sizeText(m, Number(piece.width), Number(piece.height)) : sizeText(m, p.w, p.h);
+  return { size, name, tag: name || lastRun.letters.get(p.pieceId) || '', rotated: p.rotated };
 }
 
 function originText(s, m) {
@@ -929,7 +932,7 @@ function fitLabel(svg, x, y, w, h, lines, maxFont, color, minFont) {
   const turned = sizeFor(h, w);
   const rotate = turned > flat * 1.15;
   const size = rotate ? turned : flat;
-  if (size < minFont) return;
+  if (size < minFont) return false;
   const cx = x + w / 2;
   const cy = y + h / 2;
   const g = svgEl('g', rotate ? { transform: `rotate(-90 ${cx} ${cy})` } : {});
@@ -941,6 +944,7 @@ function fitLabel(svg, x, y, w, h, lines, maxFont, color, minFont) {
     dy += fs * 0.6;
   }
   svg.append(g);
+  return true;
 }
 
 function dimension(svg, x1, y1, x2, y2, label, font, vertical) {
@@ -1038,7 +1042,11 @@ function drawPlan(s, m, pieceInfo) {
     }
     const size = `${info.size}${info.rotated ? ' ↻' : ''}`;
     const lines = oneD ? [{ text: info.tag ? `${info.tag} · ${size}` : size }] : info.tag ? [{ text: info.tag }, { text: size, scale: 0.8 }] : [{ text: size }];
-    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font * 1.05, PLAN_COLORS.pieceText, minFont);
+    // Si el nombre no entra, al menos la medida.
+    if (!fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font * 1.05, PLAN_COLORS.pieceText, minFont) && info.tag) {
+      const inset = oneD && info.angle && info.angle !== '90/90' ? Math.min(H * 0.8, p.w / 4) : 0;
+      fitLabel(svg, p.x + inset, Y(p.y), p.w - inset * 2, HH(p.h), [{ text: info.size }], font * 1.05, PLAN_COLORS.pieceText, minFont);
+    }
   }
   svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'none', stroke: PLAN_COLORS.sheet, 'stroke-width': stroke * 1.6 }));
 
