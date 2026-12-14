@@ -156,12 +156,16 @@ const C = {
   orange: '#e2700f',
   sheet: '#e9eef1',
   sheetStroke: '#555555',
-  piece: '#fbc89a',
-  pieceStroke: '#b35a08',
-  remnant: '#bfe8c8',
-  remnantStroke: '#2f8a46',
-  waste: '#f4c2bc',
-  wasteStroke: '#b5473a',
+  piece: '#2563eb',
+  pieceStroke: '#1e3a8a',
+  remnant: '#bbf7d0',
+  remnantStroke: '#15803d',
+  remnantText: '#14532d',
+  waste: '#fecaca',
+  wasteStroke: '#dc2626',
+  wasteText: '#991b1b',
+  cut: '#f59e0b',
+  cutDot: '#fbbf24',
   line: '#cccccc',
 };
 
@@ -273,26 +277,26 @@ export function planPdf(plan) {
     y += 13;
     doc.text(M, y, fitText(s.meta, contentW, 8.5), { size: 8.5, color: C.muted });
     y += 7;
-    const top = y;
+    const top = y + (s.oneD ? 12 : 0);
     const X = (v) => M + v * scale;
     const Y = (v) => top + (s.oneD ? 0 : v * scale);
     const H = (v) => (s.oneD ? drawH : v * scale);
     // Todo lo que no es pieza ni sobrante es desperdicio.
     doc.rect(M, top, s.width * scale, drawH, { fill: C.waste, stroke: C.sheetStroke, lw: 0.9 });
 
-    const label = (x, yy, w, h, text) => {
-      const size = Math.min(9, h / 2.4, (w * 0.92) / Math.max(1, textWidth(text, 1)));
+    const label = (x, yy, w, h, text, color = C.ink, bold = false) => {
+      const size = Math.min(9, h / 2.4, (w * 0.92) / Math.max(1, textWidth(text, 1, bold)));
       if (size < 4) return;
-      doc.text(x + w / 2, yy + h / 2 + size * 0.35, text, { size, color: C.ink, align: 'center' });
+      doc.text(x + w / 2, yy + h / 2 + size * 0.35, text, { size, color, bold, align: 'center' });
     };
 
     for (const r of s.scraps ?? []) {
       doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { stroke: C.wasteStroke });
-      label(X(r.x), Y(r.y), r.w * scale, H(r.h), `desp. ${r.label ?? ''}`.trim());
+      label(X(r.x), Y(r.y), r.w * scale, H(r.h), r.label ?? '', C.wasteText);
     }
     for (const r of s.remnants) {
-      doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.remnant, stroke: C.remnantStroke, dash: true });
-      label(X(r.x), Y(r.y), r.w * scale, H(r.h), r.label);
+      doc.rect(X(r.x), Y(r.y), r.w * scale, H(r.h), { fill: C.remnant, stroke: C.remnantStroke, lw: 0.8 });
+      label(X(r.x), Y(r.y), r.w * scale, H(r.h), r.label, C.remnantText, true);
     }
     for (const p of s.placements) {
       const x = X(p.x);
@@ -307,9 +311,36 @@ export function planPdf(plan) {
       } else {
         doc.rect(x, yy, w, h, { fill: C.piece, stroke: C.pieceStroke, lw: 0.8 });
       }
-      label(x, yy, w, h, p.label);
+      label(x, yy, w, h, p.label, '#ffffff', true);
     }
-    y = top + drawH + 22;
+    // Cortes numerados en el orden en que se hacen.
+    const cuts = s.cuts ?? [];
+    for (const c of cuts) doc.line(X(c.x1), Y(c.y1), X(c.x2), s.oneD ? top + drawH : Y(c.y2), { stroke: C.cut, lw: 1.1 });
+    cuts.forEach((c, i) => {
+      const r = s.oneD ? 5 : 5.5;
+      const cx = X(c.x1);
+      const cy = s.oneD ? top - r - 1 : Y(c.y1);
+      const pts = Array.from({ length: 18 }, (_, k) => [cx + r * Math.cos((k / 18) * Math.PI * 2), cy + r * Math.sin((k / 18) * Math.PI * 2)]);
+      doc.poly(pts, { fill: C.cutDot, stroke: '#78350f', lw: 0.5 });
+      doc.text(cx, cy + 2.4, String(i + 1), { size: 6.8, bold: true, color: C.ink, align: 'center' });
+    });
+    y = top + drawH + 14;
+    if (s.pieces) {
+      ensure(12);
+      doc.text(M, y, fitText(`Piezas en esta ${s.oneD ? 'barra' : 'hoja'}: ${s.pieces}`, contentW, 8.5), { size: 8.5, color: C.ink });
+      y += 12;
+    }
+    if (s.steps?.length) {
+      ensure(14);
+      doc.text(M, y, 'Orden de los cortes', { size: 9, bold: true, color: C.ink });
+      y += 11;
+      s.steps.forEach((st, i) => {
+        ensure(11);
+        doc.text(M + 6, y, fitText(`${i + 1}. ${st}`, contentW - 6, 8.5), { size: 8.5, color: C.ink });
+        y += 10.5;
+      });
+    }
+    y += 12;
   }
 
   // Pie de página con número de hoja.

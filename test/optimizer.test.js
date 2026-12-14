@@ -196,10 +196,42 @@ test('ofrece opciones distintas según el criterio y junta las iguales', () => {
     settings,
   };
   const opts = optimizeOptions(input);
-  const all = opts.flatMap((o) => o.modes).sort();
-  assert.deepEqual(all, ['fewer', 'remnants', 'waste']);
+  const all = opts.flatMap((o) => o.modes);
+  for (const m of ['waste', 'remnants', 'fewer', 'from:entera', 'from:ret']) assert.ok(all.includes(m), m);
+  // Hay una opción que sale de la hoja entera y otra que sale del sobrante.
+  assert.ok(opts.some((o) => o.result.sheets[0].stockId === 'entera'));
+  assert.ok(opts.some((o) => o.result.sheets[0].stockId === 'ret'));
+  // Ordenadas de menor a mayor desperdicio.
+  const ratios = opts.map((o) => o.result.totals.wasteArea / o.result.totals.placedArea);
+  assert.deepEqual(ratios, [...ratios].sort((a, b) => a - b));
   const remnantsFirst = opts.find((o) => o.modes.includes('remnants'));
   assert.equal(remnantsFirst.result.sheets[0].stockId, 'ret');
   const fewer = optimizeOptions({ ...input, pieces: [{ id: 'p', key: 'f', width: 600, height: 600, quantity: 1 }] });
   assert.ok(fewer.length >= 1);
+});
+
+test('registra los cortes guillotina en orden', () => {
+  const packed = packSheet(1500, 1135, [{ pieceId: 'a', w: 354, h: 425, rotate: false }], { kerf: 0 }, { order: 'area', fit: 'bestArea', split: 'maxRect' });
+  assert.equal(packed.cuts.length, 2);
+  for (const c of packed.cuts) {
+    assert.ok(c.x1 >= 0 && c.x2 <= 1500 && c.y1 >= 0 && c.y2 <= 1135);
+    assert.ok(c.dir === 'h' ? c.y1 === c.y2 : c.x1 === c.x2);
+  }
+  // Una pieza que ocupa toda la hoja no necesita cortes.
+  assert.equal(packSheet(500, 500, [{ pieceId: 'b', w: 500, h: 500 }], {}, { order: 'area', fit: 'bestArea', split: 'maxRect' }).cuts.length, 0);
+  const bar = packBar(6000, [{ pieceId: 'c', w: 1000, h: 1 }, { pieceId: 'c', w: 1000, h: 1 }], { kerf: 4 }, 'ffd');
+  assert.equal(bar.cuts.length, 2);
+});
+
+test('firstStockId obliga a empezar por esa hoja', () => {
+  const stock = [
+    { id: 'grande', key: 'f', width: 2000, height: 2000, quantity: null },
+    { id: 'chica', key: 'f', width: 700, height: 700, quantity: 1, isRemnant: true },
+  ];
+  const pieces = [{ id: 'p', key: 'f', width: 600, height: 600, quantity: 1 }];
+  const res = optimize({ stock, pieces, settings, mode: 'waste', firstStockId: 'grande' });
+  assert.equal(res.sheets[0].stockId, 'grande');
+  // Si la pieza no entra en la elegida, sigue con las demás.
+  const big = optimize({ stock, pieces: [{ id: 'q', key: 'f', width: 1500, height: 1500, quantity: 1 }], settings, firstStockId: 'chica' });
+  assert.equal(big.sheets[0].stockId, 'grande');
 });

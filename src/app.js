@@ -727,12 +727,6 @@ $('#run').addEventListener('click', run);
 
 // ---------- Resultados ----------
 
-const MODE_INFO = {
-  waste: { title: () => 'Menos desperdicio', text: 'Lo que se tira es lo mínimo.' },
-  remnants: { title: () => 'Sobrantes primero', text: 'Gasta primero los sobrantes.' },
-  fewer: { title: (m) => `Menos ${m.units}`, text: 'Más piezas en cada una.' },
-};
-
 let lastRun = null;
 
 function run() {
@@ -755,31 +749,58 @@ function run() {
     lotId: state.cutLot[m],
     typeLabel: type.label,
     pieces: new Map(pieces.map((p) => [p.id, p])),
+    letters: new Map(pieces.map((p, i) => [p.id, letter(i)])),
     input,
     options: optimizeOptions(input),
-    selected: 0,
   };
   renderResults();
   $('#results').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function optionTitle(opt) {
-  return opt.modes.map((mode) => MODE_INFO[mode].title(MATERIALS[lastRun.material])).join(' · ');
-}
+const optionTitle = (opt) => `Opción ${lastRun.options.indexOf(opt) + 1}`;
 
 function pieceText(p, m) {
   const piece = lastRun.pieces.get(p.pieceId);
-  return { size: sizeText(m, p.w, p.h), name: String(piece?.name ?? '').trim(), rotated: p.rotated };
+  const name = String(piece?.name ?? '').trim();
+  return { size: sizeText(m, p.w, p.h), name, tag: name || lastRun.letters.get(p.pieceId) || '', rotated: p.rotated };
+}
+
+function originText(s, m) {
+  return s.fromJob ? 'sobrante de este mismo corte' : kindLabel(m, kindOf(s.source)).toLowerCase();
 }
 
 function sheetTitle(s, i, m) {
-  const origin = s.fromJob ? 'sobrante de este mismo corte' : kindLabel(m, kindOf(s.source)).toLowerCase();
   const lot = lastRun.lotId === 'all' && !s.fromJob ? ` · lote ${lotName(s.source.lotId, m)}` : '';
-  return `#${i + 1} · Sale de: ${origin} ${sizeText(m, s.width, s.height)} mm${lot}`;
+  return `${MATERIALS[m].oneD ? 'Barra' : 'Hoja'} ${i + 1} · sale de: ${originText(s, m)} ${sizeText(m, s.width, s.height)} mm${lot}`;
 }
 
 function sheetMeta(s, m) {
   return `${plural(s.placements.length, 'pieza', 'piezas')} · aprovechado ${pct(s.placedArea, s.sheetArea)} · ${plural(s.remnants.filter((r) => !r.consumed).length, 'sobrante', 'sobrantes')} (${amountText(m, s.remnantArea)}) · desperdicio ${amountText(m, s.wasteArea)}`;
+}
+
+/** Etiqueta corta de lo que usa la opción: HOJA, SOBRANTE, 2 HOJAS + SOBRANTE… */
+function optionTag(res, m) {
+  const def = MATERIALS[m];
+  const t = res.totals;
+  const parts = [];
+  if (t.fullUsed) parts.push(t.fullUsed === 1 ? def.unit : `${t.fullUsed} ${def.units}`);
+  if (t.remnantsUsed) parts.push(t.remnantsUsed === 1 ? 'sobrante' : `${t.remnantsUsed} sobrantes`);
+  return parts.join(' + ').toUpperCase();
+}
+
+/** Frase al estilo "De tu hoja de 2750 × 1830 mm → te quedan 2 sobrantes útiles: …". */
+function optionSentence(res, m) {
+  const def = MATERIALS[m];
+  const t = res.totals;
+  const fromStock = res.sheets.filter((s) => !s.fromJob);
+  const from = fromStock.length === 1
+    ? `De tu ${originText(fromStock[0], m)} de ${sizeText(m, fromStock[0].width, fromStock[0].height)} mm`
+    : `Usás ${[t.fullUsed ? plural(t.fullUsed, def.unit, def.units) : '', t.remnantsUsed ? plural(t.remnantsUsed, 'sobrante', 'sobrantes') : ''].filter(Boolean).join(' y ')}`;
+  const left = res.sheets.flatMap((s) => s.remnants.filter((r) => !r.consumed));
+  const rest = left.length
+    ? `te ${left.length === 1 ? 'queda 1 sobrante útil' : `quedan ${left.length} sobrantes útiles`}: ${left.map((r) => sizeText(m, r.w, r.h)).join(', ')} mm`
+    : 'no queda ningún sobrante útil';
+  return `${from} → ${rest} (desperdicio ${pct(t.wasteArea, t.usedArea)}).`;
 }
 
 function svgEl(tag, attrs, text) {
@@ -789,49 +810,69 @@ function svgEl(tag, attrs, text) {
   return e;
 }
 
-/** Texto centrado en un rectángulo, achicado para que entre; si queda ilegible no se dibuja. */
-function fitLabel(svg, x, y, w, h, lines, maxFont, color, chip) {
-  const longest = Math.max(...lines.map((l) => l.length));
-  const size = Math.min(maxFont, (w * 0.86) / (longest * 0.62), (h * 0.8) / (lines.length * 1.25));
-  if (size < maxFont * 0.3) return;
-  if (chip) {
-    // Fondo detrás del texto para que se lea sobre el rayado.
-    const cw = longest * size * 0.64 + size * 0.7;
-    const ch = lines.length * size * 1.2 + size * 0.35;
-    svg.append(svgEl('rect', { x: x + w / 2 - cw / 2, y: y + h / 2 - ch / 2, width: cw, height: ch, rx: size * 0.3, fill: chip, 'fill-opacity': 0.92 }));
+/**
+ * Texto centrado en un rectángulo, del tamaño más grande que entre.
+ * Si el rectángulo es alto y angosto prueba el texto girado. Si queda ilegible no se dibuja.
+ * lines: [{ text, scale, weight }]
+ */
+function fitLabel(svg, x, y, w, h, lines, maxFont, color, minFont) {
+  const longest = Math.max(...lines.map((l) => l.text.length * (l.scale ?? 1)));
+  const rows = lines.reduce((a, l) => a + (l.scale ?? 1) * 1.2, 0);
+  const sizeFor = (bw, bh) => Math.min(maxFont, (bw * 0.88) / (longest * 0.6), (bh * 0.85) / rows);
+  const flat = sizeFor(w, h);
+  const turned = sizeFor(h, w);
+  const rotate = turned > flat * 1.15;
+  const size = rotate ? turned : flat;
+  if (size < minFont) return;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const g = svgEl('g', rotate ? { transform: `rotate(-90 ${cx} ${cy})` } : {});
+  let dy = -(rows * size) / 2;
+  for (const l of lines) {
+    const fs = size * (l.scale ?? 1);
+    dy += fs * 0.6;
+    g.append(svgEl('text', { x: cx, y: cy + dy, 'font-size': fs, 'font-weight': l.weight ?? 700, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color }, l.text));
+    dy += fs * 0.6;
   }
-  lines.forEach((line, i) => {
-    const dy = (i - (lines.length - 1) / 2) * size * 1.2;
-    svg.append(svgEl('text', { x: x + w / 2, y: y + h / 2 + dy, 'font-size': size, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color }, line));
-  });
+  svg.append(g);
 }
 
 function dimension(svg, x1, y1, x2, y2, label, font, vertical) {
-  const stroke = font / 9;
-  const c = '#a3a3aa';
+  const stroke = font / 10;
+  const c = PLAN_COLORS.dim;
   svg.append(svgEl('line', { x1, y1, x2, y2, stroke: c, 'stroke-width': stroke }));
   const t = font * 0.35;
   if (vertical) {
     svg.append(svgEl('line', { x1: x1 - t, y1, x2: x1 + t, y2: y1, stroke: c, 'stroke-width': stroke }));
     svg.append(svgEl('line', { x1: x2 - t, y1: y2, x2: x2 + t, y2, stroke: c, 'stroke-width': stroke }));
-    const cx = x1 - font * 0.6;
+    const cx = x1 - font * 0.75;
     const cy = (y1 + y2) / 2;
-    svg.append(svgEl('text', { x: cx, y: cy, 'font-size': font, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#f0f0f1', transform: `rotate(-90 ${cx} ${cy})` }, label));
+    svg.append(svgEl('text', { x: cx, y: cy, 'font-size': font, 'font-weight': 700, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: PLAN_COLORS.dimText, transform: `rotate(-90 ${cx} ${cy})` }, label));
   } else {
     svg.append(svgEl('line', { x1, y1: y1 - t, x2: x1, y2: y1 + t, stroke: c, 'stroke-width': stroke }));
     svg.append(svgEl('line', { x1: x2, y1: y2 - t, x2, y2: y2 + t, stroke: c, 'stroke-width': stroke }));
-    svg.append(svgEl('text', { x: (x1 + x2) / 2, y: y1 - font * 0.6, 'font-size': font, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#f0f0f1' }, label));
+    svg.append(svgEl('text', { x: (x1 + x2) / 2, y: y1 - font * 0.75, 'font-size': font, 'font-weight': 700, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: PLAN_COLORS.dimText }, label));
   }
 }
 
-// Colores del dibujo: la hoja de origen clara, piezas naranja, sobrantes verde y desperdicio rojo rayado.
+// Colores del dibujo, sobre fondo blanco: piezas azules, sobrantes verdes,
+// desperdicio rojo rayado y los cortes en naranja con su número de orden.
 const PLAN_COLORS = {
-  sheet: { glass: '#cfe6ef', aluminum: '#d7dade', melamine: '#ead2b0' },
-  piece: '#f07c1e',
-  pieceText: '#1a0d00',
-  remnant: '#3fae5a',
-  remnantText: '#ffffff',
-  waste: '#d9483b',
+  piece: '#2563eb',
+  pieceStroke: '#1e3a8a',
+  pieceText: '#ffffff',
+  remnant: '#bbf7d0',
+  remnantStroke: '#15803d',
+  remnantText: '#14532d',
+  waste: '#fecaca',
+  wasteLine: '#f87171',
+  wasteStroke: '#dc2626',
+  wasteText: '#991b1b',
+  cut: '#f59e0b',
+  cutDot: '#fbbf24',
+  dim: '#64748b',
+  dimText: '#334155',
+  sheet: '#15803d',
 };
 
 let patternSeq = 0;
@@ -839,47 +880,49 @@ let patternSeq = 0;
 function drawPlan(s, m, pieceInfo) {
   const oneD = MATERIALS[m].oneD;
   const W = s.width;
-  const H = oneD ? W * 0.075 : s.height;
+  const H = oneD ? W * 0.08 : s.height;
   const big = Math.max(W, H);
-  const font = oneD ? H * 0.5 : big * 0.05;
-  const margin = font * 2;
+  const font = oneD ? H * 0.42 : big * 0.052;
+  const margin = oneD ? H * 1.1 : font * 2.4;
+  const pad = oneD ? W * 0.01 : font * 0.9;
   const svg = svgEl('svg', {
-    viewBox: oneD ? `${-W * 0.01} ${-margin} ${W * 1.02} ${H + margin + font * 0.3}` : `${-margin} ${-margin} ${W + margin * 1.15} ${H + margin * 1.15}`,
+    viewBox: oneD ? `${-pad} ${-margin} ${W + pad * 2} ${H + margin + H * 0.15}` : `${-margin} ${-margin} ${W + margin + pad} ${H + margin + pad}`,
     role: 'img',
     'aria-label': 'Plan de corte',
     preserveAspectRatio: 'xMidYMid meet',
   });
-  const stroke = oneD ? H / 30 : big / 400;
+  const stroke = oneD ? H / 22 : big / 320;
 
   // Rayado rojo para el desperdicio.
   const pid = `waste-${++patternSeq}`;
-  const step = oneD ? H * 0.35 : big / 45;
+  const step = oneD ? H * 0.3 : big / 40;
   const pattern = svgEl('pattern', { id: pid, width: step, height: step, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
-  pattern.append(svgEl('rect', { width: step, height: step, fill: '#f6d3ce' }), svgEl('line', { x1: 0, y1: 0, x2: 0, y2: step, stroke: PLAN_COLORS.waste, 'stroke-width': step * 0.35 }));
+  pattern.append(svgEl('rect', { width: step, height: step, fill: PLAN_COLORS.waste }), svgEl('line', { x1: 0, y1: 0, x2: 0, y2: step, stroke: PLAN_COLORS.wasteLine, 'stroke-width': step * 0.22 }));
   const defs = svgEl('defs', {});
   defs.append(pattern);
   svg.append(defs);
 
   // La hoja o barra de donde sale el corte: todo lo que no es pieza ni sobrante se tira.
   svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: `url(#${pid})` }));
-  dimension(svg, 0, -margin * 0.45, W, -margin * 0.45, `${Math.round(W)}`, font * 0.9, false);
-  if (!oneD) dimension(svg, -margin * 0.45, 0, -margin * 0.45, H, `${Math.round(H)}`, font * 0.9, true);
+  dimension(svg, 0, oneD ? -H * 0.45 : -margin * 0.4, W, oneD ? -H * 0.45 : -margin * 0.4, `${Math.round(W)} mm`, oneD ? H * 0.42 : font * 0.85, false);
+  if (!oneD) dimension(svg, -margin * 0.4, 0, -margin * 0.4, H, `${Math.round(H)} mm`, font * 0.85, true);
 
   const Y = (v) => (oneD ? 0 : v);
   const HH = (v) => (oneD ? H : v);
+  const minFont = oneD ? H * 0.18 : big * 0.016;
 
   for (const r of s.scraps) {
-    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: 'none', stroke: PLAN_COLORS.waste, 'stroke-width': stroke }));
-    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [sizeText(m, r.w, r.h)] : ['desperdicio', sizeText(m, r.w, r.h)], font * 0.8, '#8a1b10', '#ffffff');
+    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: 'none', stroke: PLAN_COLORS.wasteStroke, 'stroke-width': stroke * 0.8 }));
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), [{ text: sizeText(m, r.w, r.h) }], font * 0.8, PLAN_COLORS.wasteText, minFont);
   }
   for (const r of s.remnants) {
-    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: PLAN_COLORS.remnant, stroke: '#ffffff', 'stroke-width': stroke, 'stroke-dasharray': `${stroke * 5} ${stroke * 3}` }));
-    const title = r.consumed ? 'se vuelve a usar' : 'Sobrante';
-    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [`${title} ${sizeText(m, r.w, r.h)}`] : [title, sizeText(m, r.w, r.h)], font, PLAN_COLORS.remnantText);
+    svg.append(svgEl('rect', { x: r.x, y: Y(r.y), width: r.w, height: HH(r.h), fill: PLAN_COLORS.remnant, stroke: PLAN_COLORS.remnantStroke, 'stroke-width': stroke }));
+    const sub = r.consumed ? 'SE VUELVE A USAR' : 'SOBRANTE';
+    fitLabel(svg, r.x, Y(r.y), r.w, HH(r.h), oneD ? [{ text: `${sizeText(m, r.w, r.h)} · ${sub}` }] : [{ text: sizeText(m, r.w, r.h) }, { text: sub, scale: 0.62, weight: 600 }], font, PLAN_COLORS.remnantText, minFont);
   }
   for (const p of s.placements) {
     const info = pieceInfo(p);
-    const attrs = { fill: PLAN_COLORS.piece, stroke: '#1a0d00', 'stroke-width': stroke };
+    const attrs = { fill: PLAN_COLORS.piece, stroke: PLAN_COLORS.pieceStroke, 'stroke-width': stroke };
     if (oneD && info.angle && info.angle !== '90/90') {
       const d = Math.min(H * 0.8, p.w / 4);
       const r = info.angle === '45/45' ? d : 0;
@@ -888,11 +931,46 @@ function drawPlan(s, m, pieceInfo) {
       svg.append(svgEl('rect', { ...attrs, x: p.x, y: Y(p.y), width: p.w, height: HH(p.h) }));
     }
     const size = `${info.size}${info.rotated ? ' ↻' : ''}`;
-    const lines = oneD ? [info.name ? `${info.name} ${size}` : size] : info.name ? [info.name, size] : [size];
-    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font, PLAN_COLORS.pieceText);
+    const lines = oneD ? [{ text: info.tag ? `${info.tag} · ${size}` : size }] : info.tag ? [{ text: info.tag }, { text: size, scale: 0.8 }] : [{ text: size }];
+    fitLabel(svg, p.x, Y(p.y), p.w, HH(p.h), lines, font * 1.05, PLAN_COLORS.pieceText, minFont);
   }
-  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#ffffff', 'stroke-width': stroke * 1.5 }));
+  svg.append(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: 'none', stroke: PLAN_COLORS.sheet, 'stroke-width': stroke * 1.6 }));
+
+  // Cortes: línea punteada naranja y un círculo con el número donde empieza cada uno.
+  const cuts = s.cuts ?? [];
+  cuts.forEach((c) => {
+    svg.append(svgEl('line', { x1: c.x1, y1: Y(c.y1), x2: c.x2, y2: oneD ? H : c.y2, stroke: PLAN_COLORS.cut, 'stroke-width': stroke * 1.5, 'stroke-dasharray': `${stroke * 4} ${stroke * 2.5}`, 'stroke-linecap': 'round' }));
+  });
+  const R = oneD ? H * 0.3 : font * 0.5;
+  cuts.forEach((c, i) => {
+    const cx = c.x1;
+    const cy = oneD ? -H * 0.02 - R * 0.2 : c.y1;
+    svg.append(
+      svgEl('circle', { cx, cy, r: R, fill: PLAN_COLORS.cutDot, stroke: '#78350f', 'stroke-width': stroke * 0.9 }),
+      svgEl('text', { x: cx, y: cy, 'font-size': R * 1.15, 'font-weight': 800, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: '#1c1917' }, String(i + 1)),
+    );
+  });
   return el('div', { class: `plan-box${oneD ? ' bar' : ''}` }, svg);
+}
+
+/** Pasos de corte en palabras, en el mismo orden que los números del dibujo. */
+function cutSteps(s, m) {
+  const oneD = MATERIALS[m].oneD;
+  return (s.cuts ?? []).map((c) => {
+    if (oneD) return `Cortar a ${Math.round(c.offset)} mm de la punta`;
+    const where = c.dir === 'h' ? 'de arriba' : 'de la izquierda';
+    return `Corte ${c.dir === 'h' ? 'horizontal' : 'vertical'} a ${Math.round(c.offset)} mm ${where}, sobre ${sizeText(m, c.from.w, c.from.h)} mm`;
+  });
+}
+
+function sheetPieces(s) {
+  const counts = new Map();
+  for (const p of s.placements) {
+    const name = String(lastRun.pieces.get(p.pieceId)?.name ?? '').trim();
+    const tag = name || lastRun.letters.get(p.pieceId) || '?';
+    counts.set(tag, (counts.get(tag) || 0) + 1);
+  }
+  return [...counts].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(' · ');
 }
 
 function unplacedText(res, m) {
@@ -901,82 +979,77 @@ function unplacedText(res, m) {
   for (const u of res.unplaced) {
     const piece = lastRun.pieces.get(u.pieceId);
     const reason = u.reason === 'no-stock' ? 'no hay stock en el lote elegido' : `no entra en ninguna ${def.unit} disponible`;
-    const name = String(piece?.name ?? '').trim();
+    const name = String(piece?.name ?? '').trim() || lastRun.letters.get(u.pieceId);
     const k = `${name ? `${name} ` : ''}${sizeText(m, u.w, u.h)}: ${reason}`;
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   return [...counts].map(([k, n]) => `${n} × ${k}`).join(' · ');
 }
 
-function renderResults() {
-  const { options, material: m } = lastRun;
-  const def = MATERIALS[m];
-  const card = el('div', { class: 'card' });
-  card.append(
-    el('h2', { class: 'title', text: options.length > 1 ? 'Opciones de corte' : 'Plan de corte' }),
-    el('p', { class: 'hint small', text: options.length > 1 ? 'Tocá la que más te convenga y confirmala.' : 'Todas las formas de calcular dan el mismo corte.' }),
+function legend() {
+  return el(
+    'div',
+    { class: 'legend' },
+    el('span', { class: 'l-piece', text: 'Pieza' }),
+    el('span', { class: 'l-remnant', text: 'Sobrante' }),
+    el('span', { class: 'l-waste', text: 'Desperdicio' }),
+    el('span', { class: 'l-cut', text: 'Corte' }),
   );
-  if (options.length > 1) {
-    card.append(
-      el(
-        'div',
-        { class: 'options' },
-        ...options.map((opt, i) => {
-          const t = opt.result.totals;
-          return el(
-            'button',
-            { type: 'button', class: 'option', 'aria-pressed': String(i === lastRun.selected), onclick: () => ((lastRun.selected = i), renderResults()) },
-            el('span', { class: 'o-title' }, optionTitle(opt), opt.modes.includes('waste') ? el('span', { class: 'badge', text: '★' }) : null),
-            el('span', { class: 'o-waste', text: amountText(m, t.wasteArea) }),
-            el('span', { class: 'o-line', text: `desperdicio · ${pct(t.wasteArea, t.usedArea)}` }),
-            el('span', { class: 'o-line', text: `${t.fullUsed} ${t.fullUsed === 1 ? def.unit : def.units} · ${t.remnantsUsed} sobr. · vuelven ${t.remnantCount}` }),
-            opt.result.unplaced.length ? el('span', { class: 'o-line warn', text: `${opt.result.unplaced.length} sin lugar` }) : null,
-          );
-        }),
-      ),
-    );
-  }
+}
 
-  const opt = options[lastRun.selected];
+function optionCard(opt, i, m) {
+  const def = MATERIALS[m];
   const res = opt.result;
   const t = res.totals;
-  const placed = res.sheets.reduce((a, s) => a + s.placements.length, 0);
-  const stat = (k, v) => el('span', {}, el('b', { text: v }), ` ${k}`);
+  const card = el('section', { class: 'opt' });
   card.append(
     el(
       'div',
-      { class: 'stats' },
-      stat(placed === 1 ? 'pieza' : 'piezas', String(placed)),
-      stat(t.fullUsed === 1 ? def.unit : def.units, String(t.fullUsed)),
-      stat('sobr. usados', String(t.remnantsUsed)),
-      stat('vuelven al stock', `${t.remnantCount} (${amountText(m, t.remnantArea)})`),
-      stat('desperdicio', `${amountText(m, t.wasteArea)} · ${pct(t.wasteArea, t.usedArea)}`),
+      { class: 'opt-head' },
+      el('span', { class: 'opt-n', text: `Opción ${i + 1}` }),
+      el('span', { class: `opt-tag${t.remnantsUsed && !t.fullUsed ? ' sobra' : ''}`, text: optionTag(res, m) }),
+      el('span', { class: 'opt-waste', text: `Desperdicio ${pct(t.wasteArea, t.usedArea)}` }),
     ),
   );
-  if (res.unplaced.length) card.append(el('p', { class: 'warn', text: `Sin colocar: ${unplacedText(res, m)}` }));
+  if (i === 0 && lastRun.options.length > 1) card.append(el('p', { class: 'opt-best', text: '★ La que menos desperdicia' }));
+  card.append(el('p', { class: 'opt-text', text: optionSentence(res, m) }));
+  if (res.unplaced.length) card.append(el('p', { class: 'opt-warn', text: `Sin colocar: ${unplacedText(res, m)}` }));
 
-  if (res.sheets.length) {
-    const actions = el('div', { class: 'res-actions' });
-    actions.append(
-      el('button', { type: 'button', class: 'primary', text: 'Confirmar este corte', onclick: () => confirmCut(opt, actions) }),
-      el('button', { type: 'button', text: 'PDF', onclick: (e) => sharePlan(buildPlan(opt), e.currentTarget) }),
-    );
-    card.append(actions);
-  }
-  card.append(
-    el(
-      'div',
-      { class: 'legend' },
-      el('span', { class: 'l-piece', text: 'Pieza' }),
-      el('span', { class: 'l-remnant', text: 'Sobrante (vuelve al stock)' }),
-      el('span', { class: 'l-waste', text: 'Desperdicio' }),
-    ),
-  );
-  res.sheets.forEach((s, i) => {
+  res.sheets.forEach((s, k) => {
     const info = (p) => ({ ...pieceText(p, m), angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null });
-    card.append(el('div', { class: 'sheet' }, el('h3', { text: sheetTitle(s, i, m) }), el('div', { class: 'meta', text: sheetMeta(s, m) }), drawPlan(s, m, info)));
+    if (res.sheets.length > 1) card.append(el('h3', { class: 'opt-sheet', text: sheetTitle(s, k, m) }));
+    card.append(drawPlan(s, m, info));
+    card.append(el('p', { class: 'opt-pieces' }, `En esta ${def.oneD ? 'barra' : 'hoja'}: `, el('b', { text: sheetPieces(s) })));
+    const steps = cutSteps(s, m);
+    if (steps.length) {
+      card.append(el('details', { class: 'opt-cuts' }, el('summary', { text: `✂ Orden de los cortes (${steps.length})` }), el('ol', {}, ...steps.map((st) => el('li', { text: st })))));
+    }
   });
-  $('#results').replaceChildren(card);
+  card.append(legend());
+
+  const actions = el('div', { class: 'opt-actions' });
+  actions.append(
+    el('button', { type: 'button', class: 'go', text: '✂ Elegir y confirmar corte', onclick: () => confirmCut(opt, actions) }),
+    el('button', { type: 'button', class: 'pdf', text: 'PDF', onclick: (e) => sharePlan(buildPlan(opt), e.currentTarget) }),
+  );
+  card.append(actions);
+  return card;
+}
+
+function renderResults() {
+  const { options, material: m } = lastRun;
+  const wrap = el('div', { class: 'results' });
+  const usable = options.filter((o) => o.result.sheets.length);
+  if (!usable.length) {
+    wrap.append(el('div', { class: 'card' }, el('p', { class: 'warn', text: `No se pudo cortar nada. ${unplacedText(options[0].result, m)}` })));
+  } else {
+    wrap.append(
+      el('h2', { class: 'res-title', text: usable.length > 1 ? `${usable.length} opciones de corte` : 'Plan de corte' }),
+      el('p', { class: 'hint small', text: usable.length > 1 ? 'Ordenadas de menos a más desperdicio. Elegí la que más te convenga.' : 'Hay una sola forma de cortarlo con el stock que tenés.' }),
+      ...usable.map((opt, i) => optionCard(opt, i, m)),
+    );
+  }
+  $('#results').replaceChildren(wrap);
 }
 
 function confirmCut(opt, actions) {
@@ -1010,9 +1083,13 @@ function confirmCut(opt, actions) {
       style: 'grid-column:1/-1;margin:0',
       text: `Listo. Se descontaron ${plural(t.fullUsed, def.unit, def.units)} y ${plural(t.remnantsUsed, 'sobrante', 'sobrantes')}, y se agregaron ${plural(t.remnantCount, 'sobrante nuevo', 'sobrantes nuevos')} al stock. Quedó guardado en el Historial.`,
     }),
-    el('button', { type: 'button', text: 'Ver stock', onclick: () => showTab('stock') }),
-    el('button', { type: 'button', text: 'PDF', onclick: (e) => sharePlan(plan, e.currentTarget) }),
+    el('button', { type: 'button', class: 'go', text: 'Ver stock', onclick: () => showTab('stock') }),
+    el('button', { type: 'button', class: 'pdf', text: 'PDF', onclick: (e) => sharePlan(plan, e.currentTarget) }),
   );
+  // El stock cambió: las otras opciones ya no valen.
+  for (const other of document.querySelectorAll('#results .opt')) if (!other.contains(actions)) other.remove();
+  document.querySelector('#results .res-title')?.replaceChildren('Corte confirmado');
+  document.querySelector('#results .hint')?.remove();
 }
 
 // ---------- PDF ----------
@@ -1026,7 +1103,7 @@ function buildPlan(opt) {
   const rows = lastRun.input.pieces.map((ip) => {
     const p = lastRun.pieces.get(ip.id);
     const turn = def.oneD ? `${(p.angle ?? '90/90').replace('/', '°/')}°` : def.turn ? ((p[def.turn.key] ?? def.turn.default) ? 'Sí' : 'No') : null;
-    return [p.name || '–', sizeText(m, ip.width, ip.height), String(ip.quantity), ...(turnLabel ? [turn] : []), p.note || ''];
+    return [`${lastRun.letters.get(ip.id) ?? ''}${p.name ? ` · ${p.name}` : ''}`, sizeText(m, ip.width, ip.height), String(ip.quantity), ...(turnLabel ? [turn] : []), p.note || ''];
   });
   return {
     title: 'Plan de corte',
@@ -1034,7 +1111,7 @@ function buildPlan(opt) {
     info: [
       ['Material', `${def.name} · ${lastRun.typeLabel}`],
       ['Lote', lotName(lastRun.lotId, m)],
-      ['Opción', optionTitle(opt)],
+      ['Opción', `${optionTitle(opt)} · ${optionTag(res, m).toLowerCase()}`],
     ],
     summary: [
       ['Piezas cortadas', String(res.sheets.reduce((a, s) => a + s.placements.length, 0))],
@@ -1044,7 +1121,7 @@ function buildPlan(opt) {
     ],
     warning: res.unplaced.length ? `Sin colocar: ${unplacedText(res, m)}` : '',
     columns: [
-      { label: 'Nombre', width: 3 },
+      { label: 'Pieza', width: 3 },
       { label: `Medida${def.oneD ? ' ext.' : ''}`, width: 2 },
       { label: 'Cant.', width: 1 },
       ...(turnLabel ? [{ label: turnLabel, width: 1.3 }] : []),
@@ -1059,10 +1136,13 @@ function buildPlan(opt) {
       height: s.height,
       placements: s.placements.map((p) => {
         const info = pieceText(p, m);
-        return { x: p.x, y: p.y, w: p.w, h: p.h, label: `${info.name ? `${info.name} ` : ''}${info.size}${info.rotated ? ' (girada)' : ''}`, angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null };
+        return { x: p.x, y: p.y, w: p.w, h: p.h, label: `${info.tag ? `${info.tag} ` : ''}${info.size}${info.rotated ? ' (girada)' : ''}`, angle: def.oneD ? lastRun.pieces.get(p.pieceId)?.angle : null };
       }),
-      remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${r.consumed ? 'se vuelve a usar' : 'Sobrante'} ${sizeText(m, r.w, r.h)}` })),
+      remnants: s.remnants.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: `${sizeText(m, r.w, r.h)} ${r.consumed ? '(se vuelve a usar)' : 'sobrante'}` })),
       scraps: s.scraps.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, label: sizeText(m, r.w, r.h) })),
+      cuts: (s.cuts ?? []).map((c) => ({ x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2 })),
+      steps: cutSteps(s, m),
+      pieces: sheetPieces(s),
     })),
   };
 }

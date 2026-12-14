@@ -32,12 +32,13 @@ de configuración y el menú.
    a la cantidad. El stock se ve agrupado por tipo: se toca un tipo y se abren todas sus medidas, con − / + para la
    cantidad y tocando la medida se edita. Hay buscador por tipo, medida o nota.
 2. **Cortar**: se elige el lote (si hay uno solo aparece directo), el tipo, y se cargan las medidas (A, B, C…) con
-   cantidad, nombre y observación. *Ver opciones de corte* muestra hasta tres opciones:
-   - **Menos desperdicio** (★ recomendada).
-   - **Sobrantes primero**: gasta primero los sobrantes.
-   - **Menos hojas/barras**: pone la mayor cantidad de piezas en cada una.
-   Cada opción tiene su dibujo dentro de un recuadro fijo, con la hoja de origen y sus medidas, las piezas (naranja), los sobrantes (verde) y el desperdicio (rojo rayado).
-3. **Confirmar este corte** descuenta lo usado, agrega los sobrantes útiles al mismo lote y guarda el corte en el
+   cantidad, nombre y observación. *Ver opciones de corte* muestra hasta seis opciones, ordenadas de menos a más
+   desperdicio: según distintos criterios (menos desperdicio, sobrantes primero, menos hojas, sobrante más grande),
+   empezando por cada hoja o sobrante del stock y cortando primero a lo ancho o a lo largo.
+   Cada opción es una tarjeta blanca con la frase "De tu hoja de … → te quedan … sobrantes útiles", el dibujo con
+   las medidas de la hoja, las piezas (azul), los sobrantes (verde), el desperdicio (rojo rayado) y los cortes
+   numerados (naranja), más el *Orden de los cortes* en palabras.
+3. **Elegir y confirmar corte** descuenta lo usado, agrega los sobrantes útiles al mismo lote y guarda el corte en el
    **Historial**, desde donde se puede volver a mandar el **PDF**.
 
 ## Datos
@@ -64,7 +65,7 @@ python3 -m http.server 8000
 
 ## Código
 
-- `src/optimizer.js`: optimizador (planchas con cortes guillotina y barras con mochila acotada) y las tres opciones.
+- `src/optimizer.js`: optimizador (planchas con cortes guillotina y barras con mochila acotada) las variantes de corte y el orden de los cortes guillotina.
 - `src/materials.js`: definición de cada material.
 - `src/stock.js`: descontar un corte del stock y resumen.
 - `src/store.js`: guardado y migración.

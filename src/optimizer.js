@@ -31,7 +31,8 @@ const FITS = {
 
 // 'maxRect' deja el rectángulo restante más grande posible (favorece retazos útiles).
 // 'minRect' deja el rectángulo restante más chico (concentra el sobrante).
-const SPLITS = ['maxRect', 'minRect'];
+// 'hFirst' / 'vFirst' cortan siempre primero a lo ancho / a lo largo (dan variantes distintas para elegir).
+const SPLITS = ['maxRect', 'minRect', 'hFirst', 'vFirst'];
 
 const SHEET_STRATEGIES = Object.keys(ORDERS).flatMap((order) =>
   Object.keys(FITS).flatMap((fit) => SPLITS.map((split) => ({ order, fit, split }))),
@@ -58,6 +59,7 @@ export function packSheet(sheetW, sheetH, items, settings, strategy) {
   const free = W > EPS && H > EPS ? [{ x: trim, y: trim, w: W, h: H }] : [];
   const placements = [];
   const unplaced = [];
+  const cuts = [];
   const fit = FITS[strategy.fit];
   const sorted = [...items].sort(ORDERS[strategy.order]);
 
@@ -82,9 +84,30 @@ export function packSheet(sheetW, sheetH, items, settings, strategy) {
     }
     const f = free[best.i];
     placements.push({ pieceId: item.pieceId, label: item.label, x: f.x, y: f.y, w: best.w, h: best.h, rotated: best.rotated });
-    free.splice(best.i, 1, ...splitFree(f, best.ew, best.eh, strategy.split));
+    const split = splitFree(f, best.ew, best.eh, strategy.split);
+    cuts.push(...cutsFor(f, best, split.horizontal));
+    free.splice(best.i, 1, ...split.rects);
   }
-  return { placements, free, unplaced };
+  return { placements, free, unplaced, cuts };
+}
+
+// Cortes guillotina que separan la pieza de su hueco, en el orden en que se hacen.
+// El orden en que se generan es un orden real de corte: cada hueco existe recién
+// después de los cortes que lo formaron.
+function cutsFor(f, b, horizontalFirst) {
+  const right = f.w - b.ew > EPS;
+  const below = f.h - b.eh > EPS;
+  const h = (len) => ({ dir: 'h', x1: f.x, y1: f.y + b.h, x2: f.x + len, y2: f.y + b.h, offset: b.h, length: len, from: { w: f.w, h: f.h } });
+  const v = (len) => ({ dir: 'v', x1: f.x + b.w, y1: f.y, x2: f.x + b.w, y2: f.y + len, offset: b.w, length: len, from: { w: f.w, h: horizontalFirst ? b.eh : f.h } });
+  const out = [];
+  if (horizontalFirst) {
+    if (below) out.push(h(f.w));
+    if (right) out.push(v(b.eh));
+  } else {
+    if (right) out.push(v(f.h));
+    if (below) out.push({ ...h(b.ew), from: { w: b.ew, h: f.h } });
+  }
+  return out;
 }
 
 function splitFree(f, ew, eh, rule) {
@@ -103,8 +126,8 @@ function splitFree(f, ew, eh, rule) {
   const maxArea = (rects) => Math.max(...rects.map((r) => r.w * r.h));
   const hMax = maxArea(horizontal);
   const vMax = maxArea(vertical);
-  const useHorizontal = rule === 'maxRect' ? hMax >= vMax : hMax < vMax;
-  return (useHorizontal ? horizontal : vertical).filter((r) => r.w > EPS && r.h > EPS);
+  const useHorizontal = rule === 'hFirst' ? true : rule === 'vFirst' ? false : rule === 'maxRect' ? hMax >= vMax : hMax < vMax;
+  return { horizontal: useHorizontal, rects: (useHorizontal ? horizontal : vertical).filter((r) => r.w > EPS && r.h > EPS) };
 }
 
 /**
@@ -137,14 +160,16 @@ export function packBar(barLength, items, settings, strategy) {
   }
 
   const placements = [];
+  const cuts = [];
   let x = trim;
   for (const it of chosen) {
     placements.push({ pieceId: it.pieceId, label: it.label, x, y: 0, w: it.w, h: 1, rotated: false });
+    if (barLength - (x + it.w) > EPS) cuts.push({ dir: 'v', x1: x + it.w, y1: 0, x2: x + it.w, y2: 1, offset: it.w, length: 1, from: { w: barLength - x, h: 1 } });
     x += Math.min(it.w + kerf, barLength - x);
   }
   const taken = new Set(chosen);
   const free = barLength - x > EPS ? [{ x, y: 0, w: barLength - x, h: 1 }] : [];
-  return { placements, free, unplaced: sorted.filter((it) => !taken.has(it)) };
+  return { placements, free, unplaced: sorted.filter((it) => !taken.has(it)), cuts };
 }
 
 // Subconjunto de piezas (cada una ocupa largo + corte) que más se acerca a `limit` sin pasarse.
@@ -229,12 +254,20 @@ export const MODES = {
     if (Math.abs(a.metrics.placedArea - b.metrics.placedArea) > EPS) return b.metrics.placedArea - a.metrics.placedArea;
     return byWaste(a, b);
   },
+  // Dejar un sobrante grande de una sola pieza en vez de varios chicos.
+  bigRemnant: (a, b) => {
+    const big = (m) => Math.max(0, ...m.remnants.map((r) => r.w * r.h));
+    const d = big(b.metrics) - big(a.metrics);
+    if (Math.abs(d) > EPS) return d;
+    return byWaste(a, b);
+  },
 };
 
-function bestPack(stock, items, settings, oneD, compare) {
+function bestPack(stock, items, settings, oneD, compare, split) {
   let best = null;
   const list = oneD || !stock.grain ? items : items.map((it) => ({ ...it, rotate: false }));
-  for (const strategy of oneD ? BAR_STRATEGIES : SHEET_STRATEGIES) {
+  const strategies = oneD ? BAR_STRATEGIES : split ? SHEET_STRATEGIES.filter((st) => st.split === split) : SHEET_STRATEGIES;
+  for (const strategy of strategies) {
     const packed = oneD
       ? packBar(stock.width, list, settings, strategy)
       : packSheet(stock.width, stock.height, list, settings, strategy);
@@ -266,7 +299,7 @@ const isUnlimitedQty = (q) => q === null || q === undefined || q === '';
  * oneD:   true para barras (sólo se usa el largo, en width).
  * mode:   'waste' | 'remnants' | 'fewer'
  */
-export function optimize({ stock, pieces, settings, oneD = false, mode = 'waste' }) {
+export function optimize({ stock, pieces, settings, oneD = false, mode = 'waste', firstStockId = null, split = null }) {
   const s = { kerf: 0, trim: 0, minRemnantWidth: 300, minRemnantHeight: 300, reuseRemnants: true, ...settings };
   const compare = MODES[mode] ?? MODES.waste;
 
@@ -295,12 +328,19 @@ export function optimize({ stock, pieces, settings, oneD = false, mode = 'waste'
     let items = expandPieces(groupPieces, oneD);
     const groupSheets = [];
 
+    let first = firstStockId;
     while (items.length) {
       let best = null;
       for (const st of pool) {
         if (st.remaining <= 0) continue;
-        const cand = bestPack(st, items, s, oneD, compare);
+        // Opción "empezar por esta hoja": el primer corte sale sí o sí de ella.
+        if (first !== null && st.id !== first) continue;
+        const cand = bestPack(st, items, s, oneD, compare, split);
         if (cand && (!best || compare(cand, best) < 0)) best = cand;
+      }
+      if (first !== null) {
+        first = null;
+        if (!best) continue;
       }
       if (!best) break;
 
@@ -327,6 +367,7 @@ export function optimize({ stock, pieces, settings, oneD = false, mode = 'waste'
         width: best.stock.width,
         height: best.stock.height,
         placements: best.packed.placements,
+        cuts: best.packed.cuts ?? [],
         remnants,
         scraps: best.packed.free.filter((r) => !isUsefulRemnant(r.w, r.h, s)),
         sheetArea: best.metrics.sheetArea,
@@ -373,19 +414,45 @@ function signature(res) {
     .join('|');
 }
 
+const optionRatio = (res) => (res.totals.placedArea > EPS ? res.totals.wasteArea / res.totals.placedArea : Infinity);
+
 /**
- * Calcula varias formas de cortar el mismo pedido, una por criterio.
- * Si dos criterios dan exactamente el mismo corte, queda una sola opción.
- * Devuelve [{ modes: ['waste', ...], result }].
+ * Calcula varias formas de cortar el mismo pedido: una por criterio y una
+ * empezando por cada hoja, barra o sobrante del stock. Las que dan exactamente
+ * el mismo corte se juntan. Quedan ordenadas de la que más piezas coloca y
+ * menos desperdicia a la que menos, como máximo `max`.
+ * Devuelve [{ modes: ['waste', 'from:<id>', ...], result }].
  */
-export function optimizeOptions(input) {
+export function optimizeOptions(input, max = 6) {
   const options = [];
-  for (const mode of Object.keys(MODES)) {
-    const result = optimize({ ...input, mode });
+  const add = (mode, result) => {
+    if (!result.sheets.length) return;
     const sig = signature(result);
     const same = options.find((o) => o.sig === sig);
     if (same) same.modes.push(mode);
     else options.push({ sig, modes: [mode], result });
-  }
-  return options.map(({ modes, result }) => ({ modes, result }));
+  };
+  for (const mode of Object.keys(MODES)) add(mode, optimize({ ...input, mode }));
+  const keys = new Set(input.pieces.map((p) => p.key));
+  // Una variante por cada medida distinta del stock (dos filas iguales darían lo mismo).
+  const seen = new Set();
+  const starts = input.stock.filter((st) => {
+    if (!keys.has(st.key) || !(isUnlimitedQty(st.quantity) || Number(st.quantity) > 0)) return false;
+    const k = `${st.key}|${st.width}|${st.height}|${!!st.isRemnant}|${!!st.grain}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  // Con mucho stock se prueban primero los sobrantes y después de las más chicas a las más grandes.
+  starts.sort((a, b) => !!b.isRemnant - !!a.isRemnant || a.width * (a.height || 1) - b.width * (b.height || 1));
+  starts.slice(0, 8).forEach((st, i) => {
+    add(`from:${st.id}`, optimize({ ...input, mode: 'waste', firstStockId: st.id }));
+    // Variantes de acomodo (primero a lo ancho / a lo largo) para las primeras candidatas.
+    if (!input.oneD && i < 3) {
+      for (const split of ['hFirst', 'vFirst']) add(`from:${st.id}`, optimize({ ...input, mode: 'waste', firstStockId: st.id, split }));
+    }
+  });
+  if (!options.length) options.push({ sig: '', modes: ['waste'], result: optimize({ ...input, mode: 'waste' }) });
+  options.sort((a, b) => a.result.unplaced.length - b.result.unplaced.length || optionRatio(a.result) - optionRatio(b.result) || a.result.totals.sheetsUsed - b.result.totals.sheetsUsed);
+  return options.slice(0, max).map(({ modes, result }) => ({ modes, result }));
 }
