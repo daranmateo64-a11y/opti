@@ -205,7 +205,6 @@ function rowArea(row) {
 function renderStock() {
   const m = M();
   renderLotBar();
-  ensureDatalists();
   $('#add-item').textContent = `+ Agregar ${m.item}`;
   const lot = viewLot();
   const q = $('#stock-search').value.trim();
@@ -331,15 +330,64 @@ function itemCard(row, lot) {
 $('#stock-search').addEventListener('input', renderStock);
 $('#add-item').addEventListener('click', () => openItemDialog(null));
 
-function ensureDatalists() {
-  for (const key of ['type', 'color', 'thickness']) {
-    const values = new Map();
-    for (const r of stockOf()) {
-      const v = String(r[key] ?? '').trim();
-      if (v && !values.has(norm(v))) values.set(norm(v), v);
-    }
-    $(`#dl-${key}`).replaceChildren(...[...values.values()].map((v) => el('option', { value: v })));
+/** Valores ya cargados en el stock para un atributo (tipo, color, espesor), sin repetir. */
+function knownValues(key) {
+  const values = new Map();
+  for (const r of stockOf()) {
+    const v = String(r[key] ?? '').trim();
+    if (v && !values.has(norm(v))) values.set(norm(v), v);
   }
+  return [...values.values()].sort((x, y) => x.localeCompare(y, 'es', { numeric: true }));
+}
+
+/**
+ * Campo de texto con flecha que despliega los valores ya cargados.
+ * Reemplaza a <datalist>, que en el WebView de Android muestra la flecha pero no abre nada.
+ * La lista se muestra debajo del campo (no flotante) para que nunca quede cortada dentro del diálogo.
+ */
+function combo(input, values, emptyText) {
+  const list = el('div', { class: 'combo-list', role: 'listbox', hidden: true });
+  const btn = el('button', { type: 'button', class: 'combo-btn', 'aria-label': 'Ver los cargados', text: '▾' });
+  const show = (filter) => {
+    const q = norm(filter);
+    const items = values.filter((v) => !q || norm(v).includes(q));
+    if (filter !== null && (!items.length || (items.length === 1 && norm(items[0]) === q))) {
+      list.hidden = true;
+      return;
+    }
+    list.replaceChildren(
+      ...(items.length
+        ? items.map((v) =>
+            el('button', {
+              type: 'button',
+              role: 'option',
+              text: v,
+              onclick: () => {
+                input.value = v;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                list.hidden = true;
+                btn.setAttribute('aria-expanded', 'false');
+              },
+            }),
+          )
+        : [el('p', { class: 'combo-empty', text: emptyText })]),
+    );
+    list.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+  };
+  btn.addEventListener('click', () => {
+    if (!list.hidden) {
+      list.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    } else show(null);
+  });
+  input.addEventListener('input', (e) => {
+    if (e.isTrusted) show(input.value.trim() ? input.value : null);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') list.hidden = true;
+  });
+  return el('div', { class: 'combo' }, el('div', { class: 'combo-row' }, input, btn), list);
 }
 
 // ---------- Cargar / editar ítem ----------
@@ -387,13 +435,14 @@ function renderItemFields() {
     const input = el('input', {
       type: a.number ? 'number' : 'text',
       value: d[a.key] ?? '',
-      list: `dl-${a.key}`,
       inputmode: a.number ? 'decimal' : null,
       autocapitalize: 'sentences',
+      autocomplete: 'off',
       placeholder: a.number ? 'mm' : 'Escribí o elegí uno cargado',
     });
     bind(input, a.key, a.number);
-    fields.push(el('label', { class: 'field' }, a.label, input));
+    const values = knownValues(a.key);
+    fields.push(el('div', { class: 'field' }, el('span', { text: a.label }), combo(input, values, `Todavía no cargaste ninguno. Escribilo y queda guardado.`)));
   }
   const dimInputs = m.dims.map((dim) => {
     const input = el('input', { type: 'number', min: 0, inputmode: 'decimal', value: d[dim.key] ?? '', placeholder: 'mm' });
@@ -724,6 +773,62 @@ $('#clear-pieces').addEventListener('click', (e) =>
 );
 
 $('#run').addEventListener('click', run);
+
+// ---------- Listas desplegables ----------
+// Las <select> no reciben toques (CSS pointer-events: none): el toque cae en el contenedor
+// y acá se abre una lista propia. Así funcionan igual en el navegador y en la app de Android.
+
+function selectTitle(sel) {
+  const label = sel.closest('label');
+  const own = label ? [...label.childNodes].filter((n) => n !== sel).map((n) => n.textContent).join(' ').trim() : '';
+  return sel.getAttribute('aria-label') || own || 'Elegí una opción';
+}
+
+function openPicker(sel) {
+  const dlg = $('#pick-dlg');
+  $('#pick-title').textContent = selectTitle(sel);
+  const opts = [...sel.options].filter((o) => !o.disabled && !o.hidden);
+  $('#pick-list').replaceChildren(
+    ...opts.map((o) =>
+      el('button', {
+        type: 'button',
+        role: 'option',
+        class: 'pick-item',
+        'aria-selected': String(o.value === sel.value),
+        text: o.textContent,
+        onclick: () => {
+          dlg.close();
+          if (sel.value !== o.value) {
+            sel.value = o.value;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        },
+      }),
+    ),
+  );
+  dlg.showModal();
+  dlg.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+$('#pick-cancel').addEventListener('click', () => $('#pick-dlg').close());
+$('#pick-dlg').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#pick-dlg') || $('#pick-dlg').open) return;
+  // El toque cae en el contenedor de la lista (la lista no recibe toques). Si cayó en un botón,
+  // un campo u otra cosa encima, no es para la lista.
+  if (e.target.closest('button, input, a, textarea')) return;
+  for (const sel of e.target.querySelectorAll('select')) {
+    if (sel.disabled || !sel.offsetParent) continue;
+    const r = sel.getBoundingClientRect();
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      e.preventDefault();
+      openPicker(sel);
+      return;
+    }
+  }
+});
 
 // ---------- Resultados ----------
 

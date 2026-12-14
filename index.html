@@ -85,6 +85,11 @@
   </nav>
 
   <!-- Cargar o editar un ítem del stock -->
+  <dialog id="pick-dlg" class="sheet-dlg pick-dlg">
+    <h2 id="pick-title">Elegí</h2>
+    <div id="pick-list" class="pick-list" role="listbox"></div>
+    <div class="dlg-actions"><button type="button" id="pick-cancel">Cancelar</button></div>
+  </dialog>
   <dialog id="item-dlg" class="sheet-dlg">
     <form method="dialog" id="item-form" novalidate>
       <h2 id="item-title"></h2>
@@ -158,9 +163,6 @@
     </div>
   </div>
 
-  <datalist id="dl-type"></datalist>
-  <datalist id="dl-color"></datalist>
-  <datalist id="dl-thickness"></datalist>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>

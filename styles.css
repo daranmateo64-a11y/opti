@@ -108,6 +108,31 @@ input[type="text"], input[type="number"], input[type="search"], select {
   min-width: 0;
 }
 input:focus, select:focus { outline: none; border-color: var(--accent); }
+/* Las listas se abren con un selector propio (ver openPicker en app.js). */
+select {
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 36px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 55%, calc(100% - 12px) 55%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+label:has(> select), .lot-bar, .ctrl, .dims { cursor: pointer; }
+.pick-list { display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; margin-bottom: 12px; }
+.pick-item { text-align: left; padding: 14px; font-size: 1.02rem; font-weight: 600; border-radius: 12px; }
+.pick-item[aria-selected="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.pick-item[aria-selected="true"]::after { content: " ✓"; }
+/* Campo con flecha que despliega los valores ya cargados (reemplaza a datalist). */
+.combo-row { display: flex; gap: 6px; }
+.combo-row input { flex: 1; }
+.combo-btn { flex: none; width: 48px; font-size: 1.3rem; padding: 0; color: var(--accent); }
+.combo-btn[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.combo-list { display: grid; gap: 4px; margin-top: 6px; padding: 6px; max-height: 220px; overflow-y: auto; background: var(--bg); border: 1.5px solid var(--accent); border-radius: 12px; }
+.combo-list[hidden] { display: none; }
+.combo-list button { text-align: left; padding: 11px 12px; font-weight: 600; color: var(--text); border-radius: 9px; }
+.combo-empty { margin: 6px; color: var(--muted); font-weight: 500; font-size: 0.9rem; }
 input::placeholder { color: #6c6c73; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="number"] { -moz-appearance: textfield; }
