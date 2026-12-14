@@ -321,3 +321,9 @@ button.dashed { width: 100%; border: 2px dashed var(--accent); background: trans
   .item-size { font-size: 1.12rem; }
   .qty button { width: 32px; height: 32px; }
 }
+
+/* Aviso de copia de seguridad en el stock. */
+.backup-nag { border: 1.5px solid var(--accent); background: var(--accent-soft); border-radius: 14px; padding: 10px 12px; margin-bottom: 12px; }
+.backup-nag p { margin: 0 0 8px; font-weight: 600; }
+.backup-nag .row { gap: 8px; }
+.backup-nag button { padding: 9px 12px; }

@@ -203,6 +203,7 @@ function rowArea(row) {
 }
 
 function renderStock() {
+  renderBackupInfo();
   const m = M();
   renderLotBar();
   $('#add-item').textContent = `+ Agregar ${m.item}`;
@@ -1435,6 +1436,7 @@ function matPicks(container, checked, onChange) {
 
 function renderMenu() {
   $('#menu-mat-msg').textContent = '';
+  renderBackupInfo();
   $('#import-msg').replaceChildren();
   matPicks($('#menu-materials'), state.enabled, (m, input) => {
     if (!input.checked && enabledList().length === 1) {
@@ -1462,11 +1464,86 @@ $('#replay-tour').addEventListener('click', () => {
   startGuide();
 });
 
-$('#export').addEventListener('click', () => {
+// ---------- Copia de seguridad ----------
+
+const DAY = 24 * 60 * 60 * 1000;
+const stockItems = () => MATERIAL_IDS.reduce((a, m) => a + state.stock[m].length, 0);
+
+function backupFile() {
   const { tab, ...data } = state;
-  const json = JSON.stringify({ app: 'optimiza', version: 2, exported: new Date().toISOString(), data }, null, 2);
-  download(new Blob([json], { type: 'application/json' }), `optimiza-copia-${new Date().toISOString().slice(0, 10)}.json`);
+  const json = JSON.stringify({ app: 'optimiza', version: 2, exported: new Date().toISOString(), data });
+  const name = `optimiza-copia-${new Date().toISOString().slice(0, 10)}.json`;
+  return new File([json], name, { type: 'application/json' });
+}
+
+function markBackup() {
+  state.lastBackup = new Date().toISOString();
+  state.backupSnooze = null;
+  save();
+  renderBackupInfo();
+}
+
+async function shareBackup(button) {
+  if (button) button.disabled = true;
+  try {
+    const file = backupFile();
+    if (androidApp) androidApp.shareFile(await toBase64(file), file.name, 'application/json');
+    else if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'Copia de Optimizá' });
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        await download(file, file.name);
+      }
+    } else await download(file, file.name);
+    markBackup();
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function backupAge() {
+  return state.lastBackup ? Math.floor((Date.now() - Date.parse(state.lastBackup)) / DAY) : null;
+}
+
+function renderBackupInfo() {
+  const age = backupAge();
+  const when = $('#backup-when');
+  if (when) when.textContent = age === null ? 'Todavía no hiciste ninguna copia.' : `Última copia: ${age === 0 ? 'hoy' : age === 1 ? 'ayer' : `hace ${age} días`}.`;
+  // Aviso en el stock: si hay bastante cargado y hace más de una semana que no hay copia.
+  const nag = $('#backup-nag');
+  const snoozed = state.backupSnooze && Date.now() < Date.parse(state.backupSnooze);
+  const due = stockItems() >= 5 && (age === null || age >= 7) && !snoozed;
+  nag.hidden = !due;
+  if (!due) return;
+  nag.replaceChildren(
+    el('p', { text: age === null ? 'Tu stock está guardado sólo en este teléfono. Mandate una copia para no perderlo.' : `Hace ${age} días que no hacés una copia del stock.` }),
+    el(
+      'div',
+      { class: 'row' },
+      el('button', { type: 'button', class: 'primary', text: 'Enviar copia', onclick: (e) => shareBackup(e.currentTarget) }),
+      el('button', {
+        type: 'button',
+        text: 'Más tarde',
+        onclick: () => {
+          state.backupSnooze = new Date(Date.now() + 3 * DAY).toISOString();
+          save();
+          renderBackupInfo();
+        },
+      }),
+    ),
+  );
+}
+
+$('#share-backup').addEventListener('click', (e) => shareBackup(e.currentTarget));
+$('#export').addEventListener('click', async () => {
+  const file = backupFile();
+  await download(file, file.name);
+  markBackup();
 });
+
+// Pedirle al navegador que no borre los datos solo cuando falta espacio.
+navigator.storage?.persist?.().catch(() => {});
 
 $('#import').addEventListener('change', async (e) => {
   const file = e.target.files[0];

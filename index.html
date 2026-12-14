@@ -58,6 +58,7 @@
         <h1 class="title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z" /><path d="M3 7l9 5 9-5M12 12v10" /></svg> Stock</h1>
         <span id="stock-count" class="count"></span>
       </div>
+      <div id="backup-nag" class="backup-nag" hidden></div>
       <div id="lot-bar" class="lot-bar">
         <select id="stock-lot" aria-label="Lote"></select>
         <button type="button" id="lot-edit" class="icon-btn small" aria-label="Cambiar nombre o borrar el lote">✎</button>
@@ -139,11 +140,13 @@
       <div id="menu-materials" class="mat-picks"></div>
       <p id="menu-mat-msg" class="hint"></p>
       <h3>Copia de seguridad</h3>
-      <p class="hint">El stock se guarda en este teléfono. Descargá una copia cada tanto para no perderlo o para pasarlo a otro equipo.</p>
+      <p class="hint">El stock se guarda en este teléfono. Si se borra la app o cambiás de teléfono, se pierde. Mandate una copia por WhatsApp, mail o Drive cada tanto.</p>
+      <p id="backup-when" class="hint small"></p>
       <div class="row">
-        <button type="button" id="export">Descargar copia</button>
-        <label class="file-btn">Cargar copia <input type="file" id="import" accept="application/json,.json"></label>
+        <button type="button" id="share-backup" class="primary">Enviar copia</button>
+        <button type="button" id="export">Guardar en el teléfono</button>
       </div>
+      <div class="row"><label class="file-btn">Cargar una copia <input type="file" id="import" accept="application/json,.json,text/plain,*/*"></label></div>
       <div id="import-msg"></div>
       <h3>Ayuda</h3>
       <div class="row"><button type="button" id="replay-tour">Ver la guía de nuevo</button></div>

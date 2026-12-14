@@ -26,6 +26,9 @@ export function defaultState() {
     stock: perMaterial(() => []),
     pieces: perMaterial(() => []),
     cutLot: perMaterial(() => 'all'),
+    // Fecha de la última copia de seguridad (ISO) y hasta cuándo no recordarla.
+    lastBackup: null,
+    backupSnooze: null,
   };
 }
 
